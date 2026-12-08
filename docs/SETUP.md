@@ -11,7 +11,7 @@ This guide walks you through running the Inventory Restocking System for the fir
 | Node.js | 24 (22 works) | `node -v` |
 | pnpm | 12, through corepack | `corepack enable` then `pnpm -v` |
 
-Windows users: run everything from WSL 2 and keep the repo inside the WSL filesystem, otherwise hot reload and file watching are slow.
+Windows users: WSL 2 is required. Several scripts use `sh`, which plain PowerShell or cmd does not have. Keep the repo inside the WSL filesystem, otherwise hot reload and file watching are slow.
 
 Make sure Docker is running before you continue (`docker info` should not error).
 
@@ -89,6 +89,7 @@ Adminer login:
 * Watch logs with `pnpm docker:logs`, or one service with `pnpm docker:logs:api` / `pnpm docker:logs:web`.
 * Open a database shell with `pnpm docker:psql`.
 * After adding or upgrading a dependency, run `pnpm docker:up` again. It rebuilds the images and refreshes the `node_modules` inside the containers.
+* Attach a debugger (VS Code, Chrome DevTools) to the API on `localhost:9229`.
 * Stop for the day with `pnpm docker:down`. Your database data is kept.
 
 ### 3.5 Starting over
@@ -136,8 +137,9 @@ Fill in every value. In particular:
 | Variable | What to put |
 |---|---|
 | `POSTGRES_PASSWORD` | A strong secret, e.g. `openssl rand -hex 32`. Required. |
-| `CORS_ORIGIN` | The public URL of the web app, e.g. `https://app.example.com` |
-| `NEXT_PUBLIC_API_URL` | The public URL of the API as the browser sees it, e.g. `https://api.example.com` |
+| `CORS_ORIGIN` | The public URL of the web app, e.g. `https://app.example.com`. Required. |
+| `NEXT_PUBLIC_API_URL` | The public URL of the API as the browser sees it, e.g. `https://api.example.com`. Required. |
+| `BIND_ADDR` | Host interface for the app ports. Keep `127.0.0.1` (see 5.3). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Your real email provider. Required. |
 | `IMAGE_TAG` | A version for the images, e.g. a git tag or commit SHA |
 
@@ -153,7 +155,7 @@ pnpm docker:prod:up       # builds the images and starts the stack
 pnpm docker:prod:ps       # api and web should become (healthy)
 ```
 
-The web app listens on `WEB_PORT` (default 3000) and the API on `API_PORT` (default 4000).
+The web app listens on `WEB_PORT` (default 3000) and the API on `API_PORT` (default 4000). These are the same defaults as the dev stack, so run `pnpm docker:down` first if you try the prod stack on your laptop, or pick other ports in `.env.production`.
 
 ### 5.3 Put a reverse proxy in front
 
@@ -161,7 +163,7 @@ The containers speak plain HTTP. On a real server, put a reverse proxy such as C
 
 * terminate HTTPS for your domains,
 * send `app.example.com` to port 3000 and `api.example.com` to port 4000,
-* optionally bind `WEB_PORT` and `API_PORT` to `127.0.0.1` so only the proxy can reach them.
+* keep the app ports private. By default the prod stack publishes them on `127.0.0.1` only (`BIND_ADDR` in `.env.production`), because Docker's port rules bypass host firewalls such as UFW. Only change `BIND_ADDR` to `0.0.0.0` if the proxy runs on a different machine, and then firewall those ports at your cloud provider.
 
 ### 5.4 Operating it
 
@@ -175,7 +177,7 @@ The containers speak plain HTTP. On a real server, put a reverse proxy such as C
 | Deploy a new version | `git pull`, update `IMAGE_TAG`, then `pnpm docker:prod:up` |
 | Stop | `pnpm docker:prod:down` (data is kept) |
 
-`pnpm docker:prod:clean` deletes the production database volume. Take a dump first.
+`pnpm docker:prod:clean` deletes the production database volume. It asks you to type `inventory-prod` and takes a dump to `backups/` first.
 
 ## 6. Troubleshooting
 

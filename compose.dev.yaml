@@ -11,6 +11,10 @@ services:
       target: dev
     environment:
       NODE_ENV: development
+      # Editors often save by replacing the file, which breaks inotify across
+      # a bind mount. Polling makes the tsc watcher reliable in a container.
+      TSC_WATCHFILE: DynamicPriorityPolling
+      TSC_WATCHDIRECTORY: DynamicPriorityPolling
     # Source is bind mounted for hot reload. node_modules stays inside the
     # container (anonymous volume) so host and Linux binaries never mix.
     volumes:

@@ -28,7 +28,7 @@ The monorepo uses pnpm workspaces and Turborepo. Shared packages go in `packages
 
 First time here? Follow the step by step **[Setup Guide](docs/SETUP.md)** for local development and production. The short version:
 
-Requirements: Docker Desktop (or Docker Engine with Compose v2), Node 24 and corepack (`corepack enable`).
+Requirements: Docker Desktop (or Docker Engine with Compose v2), Node 24 and corepack (`corepack enable`). On Windows, use WSL 2.
 
 ```bash
 pnpm install          # installs workspace deps on the host (editor types, lint)
@@ -91,7 +91,7 @@ Copy `.env.production.example` to `.env.production` and fill it in first. The pr
 | `pnpm docker:prod:psql` | psql session in the prod database |
 | `pnpm docker:prod:adminer` | Start Adminer on 127.0.0.1 only (opt in `tools` profile) |
 | `pnpm docker:prod:db:dump` | Dump the prod database to `backups/` |
-| `pnpm docker:prod:clean` | Remove prod containers **and volumes** |
+| `pnpm docker:prod:clean` | Remove prod containers **and volumes** (asks to confirm, dumps the DB first) |
 
 ## How the Docker setup works
 

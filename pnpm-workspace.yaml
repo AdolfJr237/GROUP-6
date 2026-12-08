@@ -2,7 +2,8 @@ packages:
   - apps/*
   - packages/*
 
-# Only these packages may run install scripts. Everything else is blocked.
+# Install scripts are blocked by default. These two are listed explicitly as
+# not needed: both ship prebuilt binaries. Set one to true only if it breaks.
 allowBuilds:
   sharp: false
   unrs-resolver: false

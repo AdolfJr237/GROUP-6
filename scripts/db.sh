@@ -16,9 +16,16 @@ esac
 case "$action" in
   dump)
     mkdir -p backups
+    # Dumps hold real data: readable by the owner only.
+    umask 077
     file="backups/${target}-$(date +%Y%m%d-%H%M%S).dump"
+    # Write to a temp file and rename on success, so a failed dump never
+    # leaves a normal looking but truncated backup behind.
+    trap 'rm -f "$file.tmp"' EXIT
     # Credentials come from the container's own env, never from the host shell.
-    $compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$file"
+    $compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$file.tmp"
+    mv "$file.tmp" "$file"
+    trap - EXIT
     echo "Saved $file"
     ;;
   restore)

@@ -25,6 +25,13 @@ describe('Health (e2e)', () => {
       .expect({ status: 'ok' });
   });
 
+  it('GET /api/health reports the database as up', () => {
+    return request(app.getHttpServer())
+      .get('/api/health')
+      .expect(200)
+      .expect({ status: 'ok', database: 'up' });
+  });
+
   afterEach(async () => {
     await app.close();
   });

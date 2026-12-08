@@ -37,7 +37,8 @@ FROM deps AS dev
 ENV NODE_ENV=development
 COPY --chown=node:node --from=pruner /app/out/full/ .
 EXPOSE 4000 9229
-CMD ["pnpm", "--filter", "@inventory/api", "dev"]
+# Debugger listens on 9229 so you can attach from the host.
+CMD ["pnpm", "--filter", "@inventory/api", "dev:docker"]
 
 # ---------- builder: compile and produce a prod only node_modules ----------
 FROM deps AS builder
