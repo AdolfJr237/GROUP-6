@@ -1,0 +1,74 @@
+# Production style stack: optimised images, no source mounts, no dev tools.
+# Run it with the production env file:
+#   pnpm docker:prod:up   (uses --env-file .env.production)
+# In real deployments put a reverse proxy (TLS) in front of web and api.
+name: inventory-prod
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  postgres:
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # Not published to the host. Use pnpm docker:prod:psql or the Adminer
+    # profile when you need access.
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  api:
+    <<: *hardening
+    image: inventory-api:${IMAGE_TAG:-latest}
+    build:
+      target: prod
+    environment:
+      NODE_ENV: production
+      SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST in .env.production}
+    tmpfs:
+      - /tmp
+    ports:
+      - "${API_PORT:-4000}:4000"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+
+  web:
+    <<: *hardening
+    image: inventory-web:${IMAGE_TAG:-latest}
+    build:
+      target: prod
+    environment:
+      NODE_ENV: production
+    # Root filesystem is read only; Next writes its image and fetch cache here.
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache:uid=1000,gid=1000
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+
+  # Optional, off by default: pnpm docker:prod:adminer
+  adminer:
+    image: adminer:6
+    profiles: ["tools"]
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "127.0.0.1:${ADMINER_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy

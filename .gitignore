@@ -23,3 +23,14 @@ reports/
 Thumbs.db
 .vscode/
 .idea/
+# Monorepo build output
+dist/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+
+# Database dumps from pnpm docker:db:dump
+backups/
+
+# Committed env templates
+!.env*.example

@@ -1,0 +1,19 @@
+# Keep the build context small and free of secrets.
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/.turbo
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+!**/.env*.example
+.git
+.github
+.vscode
+.idea
+backups
+reports
+**/*.log
+**/.DS_Store
+compose*.yaml

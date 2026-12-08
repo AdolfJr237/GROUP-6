@@ -1,0 +1,196 @@
+# Setup Guide
+
+This guide walks you through running the Inventory Restocking System for the first time, first on your own machine and then as a production style deployment. If you only want the list of commands, see the [README](../README.md#commands).
+
+## 1. What you need
+
+| Tool | Version | Check with |
+|---|---|---|
+| Git | any recent | `git --version` |
+| Docker Desktop (macOS, Windows) or Docker Engine (Linux) | Compose v2 or newer | `docker compose version` |
+| Node.js | 24 (22 works) | `node -v` |
+| pnpm | 12, through corepack | `corepack enable` then `pnpm -v` |
+
+Windows users: run everything from WSL 2 and keep the repo inside the WSL filesystem, otherwise hot reload and file watching are slow.
+
+Make sure Docker is running before you continue (`docker info` should not error).
+
+## 2. Get the code
+
+```bash
+git clone <repo-url> inventory-system
+cd inventory-system
+corepack enable
+pnpm install
+```
+
+`pnpm install` puts dependencies on your machine so your editor gets types and linting. The containers install their own copy, so the two never clash.
+
+## 3. Run locally with Docker (recommended)
+
+### 3.1 Create your env files
+
+```bash
+pnpm env:init
+```
+
+This copies the example files without overwriting anything you already have:
+
+| Created | From | Used by |
+|---|---|---|
+| `.env` | `.env.example` | Docker Compose (dev) |
+| `apps/api/.env` | `apps/api/.env.example` | API when run outside Docker |
+| `apps/web/.env.local` | `apps/web/.env.example` | Web app when run outside Docker |
+
+The defaults work as they are. Only change ports in `.env` if something else on your machine already uses 3000, 4000, 5432, 8080, 8025 or 1025.
+
+### 3.2 Start the stack
+
+```bash
+pnpm docker:up
+```
+
+The first run builds the images and takes a few minutes. Later runs are fast because of the build cache.
+
+Check that everything is healthy:
+
+```bash
+pnpm docker:ps
+```
+
+You should see `postgres`, `api`, `web`, `adminer` and `mailpit`, with the first three marked `(healthy)`. The API waits for Postgres and the web app waits for the API, so give it a minute on the first start.
+
+### 3.3 Open the apps
+
+| What | URL | Shortcut |
+|---|---|---|
+| Web app | http://localhost:3000 | `pnpm docker:open` |
+| API health | http://localhost:4000/api/health | |
+| Adminer (database UI) | http://localhost:8080 | `pnpm docker:adminer` |
+| Mailpit (caught emails) | http://localhost:8025 | `pnpm docker:mail` |
+
+The home page has a **System status** card. If it shows API `ok` and Database `up`, the whole chain works.
+
+Adminer login:
+
+| Field | Value |
+|---|---|
+| System | PostgreSQL |
+| Server | `postgres` |
+| Username | `inventory` |
+| Password | `inventory_dev_password` |
+| Database | `inventory` |
+
+(These come from `.env`. Use your own values if you changed them.)
+
+### 3.4 Day to day
+
+* Edit files in `apps/api/src` or `apps/web/src` and the running containers reload on their own.
+* Watch logs with `pnpm docker:logs`, or one service with `pnpm docker:logs:api` / `pnpm docker:logs:web`.
+* Open a database shell with `pnpm docker:psql`.
+* After adding or upgrading a dependency, run `pnpm docker:up` again. It rebuilds the images and refreshes the `node_modules` inside the containers.
+* Stop for the day with `pnpm docker:down`. Your database data is kept.
+
+### 3.5 Starting over
+
+| Want to | Run |
+|---|---|
+| Wipe only the database | `pnpm docker:db:reset` |
+| Wipe all data (database and emails) and restart | `pnpm docker:reset` |
+| Remove containers, volumes and built images | `pnpm docker:nuke` |
+| Keep a copy of the database first | `pnpm docker:db:dump` (saved to `backups/`) |
+| Load a saved copy | `pnpm docker:db:restore backups/<file>.dump` |
+
+## 4. Run the apps on your machine instead (optional)
+
+Some people prefer running Node directly for faster debugging. Keep the database and mail in Docker:
+
+```bash
+pnpm docker:services   # Postgres, Mailpit and Adminer only
+pnpm dev               # API on :4000 and web on :3000, both with hot reload
+```
+
+This uses `apps/api/.env` and `apps/web/.env.local` from step 3.1. Do not run this at the same time as `pnpm docker:up`, the ports would clash. Run `pnpm docker:down` first.
+
+Other useful commands on the host:
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+## 5. Run in production
+
+The production setup uses small, hardened images: no source code mounts, no dev dependencies, a non root user and a read only filesystem. Postgres is not published to the host and Mailpit is not included.
+
+### 5.1 Create the production env file
+
+```bash
+cp .env.production.example .env.production
+```
+
+Fill in every value. In particular:
+
+| Variable | What to put |
+|---|---|
+| `POSTGRES_PASSWORD` | A strong secret, e.g. `openssl rand -hex 32`. Required. |
+| `CORS_ORIGIN` | The public URL of the web app, e.g. `https://app.example.com` |
+| `NEXT_PUBLIC_API_URL` | The public URL of the API as the browser sees it, e.g. `https://api.example.com` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Your real email provider. Required. |
+| `IMAGE_TAG` | A version for the images, e.g. a git tag or commit SHA |
+
+Never commit `.env.production`. It is already in `.gitignore`. On a real server, prefer injecting these values from your platform's secret manager.
+
+`NEXT_PUBLIC_API_URL` is baked into the web app when the image is built. If you change it, rebuild with `pnpm docker:prod:build`.
+
+### 5.2 Build and start
+
+```bash
+pnpm docker:prod:config   # optional: prints the final config and fails early on missing values
+pnpm docker:prod:up       # builds the images and starts the stack
+pnpm docker:prod:ps       # api and web should become (healthy)
+```
+
+The web app listens on `WEB_PORT` (default 3000) and the API on `API_PORT` (default 4000).
+
+### 5.3 Put a reverse proxy in front
+
+The containers speak plain HTTP. On a real server, put a reverse proxy such as Caddy, Nginx or Traefik (or your cloud load balancer) in front to:
+
+* terminate HTTPS for your domains,
+* send `app.example.com` to port 3000 and `api.example.com` to port 4000,
+* optionally bind `WEB_PORT` and `API_PORT` to `127.0.0.1` so only the proxy can reach them.
+
+### 5.4 Operating it
+
+| Task | Command |
+|---|---|
+| Follow logs | `pnpm docker:prod:logs` |
+| Database shell | `pnpm docker:prod:psql` |
+| Database UI (localhost only) | `pnpm docker:prod:adminer`, reach it through an SSH tunnel on a server |
+| Back up the database | `pnpm docker:prod:db:dump` |
+| Restore a backup | `sh scripts/db.sh restore prod backups/<file>.dump` (asks for confirmation) |
+| Deploy a new version | `git pull`, update `IMAGE_TAG`, then `pnpm docker:prod:up` |
+| Stop | `pnpm docker:prod:down` (data is kept) |
+
+`pnpm docker:prod:clean` deletes the production database volume. Take a dump first.
+
+## 6. Troubleshooting
+
+Work through these one at a time.
+
+**`Set POSTGRES_PASSWORD in your env file`.** The env file is missing. Run `pnpm env:init` for dev, or create `.env.production` for prod.
+
+**`port is already allocated`.** Another program uses that port. Change the matching `*_PORT` in `.env` and run `pnpm docker:up` again.
+
+**A container stays `(unhealthy)` or restarts.** Look at its logs, for example `pnpm docker:logs:api`. The first line of the error usually says what is wrong.
+
+**Status card shows API `unreachable`.** The API is not up yet or crashed. Check `pnpm docker:ps`, then `pnpm docker:logs:api`.
+
+**Status card shows Database `down`.** The API cannot reach Postgres. If you changed `POSTGRES_PASSWORD` after the database was first created, the old password is still stored in the volume. Run `pnpm docker:db:reset` (this deletes dev data).
+
+**Changes in my code do not show up.** Make sure you edit files under `apps/*/src`. On Linux or WSL, uncomment `WATCHPACK_POLLING` in `compose.dev.yaml` and restart.
+
+**Something is badly stuck.** `pnpm docker:reset` gives you a clean dev environment. `pnpm docker:prune:cache` clears Docker's build cache if builds keep failing.
