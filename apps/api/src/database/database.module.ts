@@ -1,7 +1,11 @@
 import { Global, Inject, Logger, Module, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DrizzleModule } from '@nestjs/drizzle';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import type { Env } from '../config/env.js';
+import type { Database } from './database.types.js';
+import * as schema from './schema/index.js';
 
 export const PG_POOL = Symbol('PG_POOL');
 
@@ -22,10 +26,19 @@ export function createPool(connectionString: string, logger = new Logger('Databa
   return pool;
 }
 
-// A plain pg pool for now. Swap this for an ORM module once the data layer
-// decision is recorded in DECISIONS.md.
+export function createDatabase(pool: pg.Pool): Database {
+  return drizzle({ client: pool, schema });
+}
+
 @Global()
 @Module({
+  imports: [
+    DrizzleModule.forRootAsync({
+      inject: [PG_POOL],
+      // This module owns the pool and ends it on shutdown.
+      useFactory: (pool: pg.Pool) => ({ db: createDatabase(pool), autoCloseConnection: false }),
+    }),
+  ],
   providers: [
     {
       provide: PG_POOL,

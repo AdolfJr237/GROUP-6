@@ -44,6 +44,7 @@
     "docker:open": "node scripts/open.mjs http://localhost:3000",
     "docker:db:dump": "sh scripts/db.sh dump dev",
     "docker:db:restore": "sh scripts/db.sh restore dev",
+    "docker:db:migrate": "docker compose -f compose.yaml -f compose.dev.yaml exec api pnpm --filter @inventory/api db:migrate",
     "docker:db:reset": "docker compose -f compose.yaml -f compose.dev.yaml down && docker volume rm -f inventory-dev_pgdata && docker compose -f compose.yaml -f compose.dev.yaml up -d --renew-anon-volumes",
     "docker:clean": "docker compose -f compose.yaml -f compose.dev.yaml down --volumes --remove-orphans",
     "docker:nuke": "docker compose -f compose.yaml -f compose.dev.yaml down --volumes --remove-orphans --rmi local",

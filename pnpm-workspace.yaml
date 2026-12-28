@@ -2,8 +2,9 @@ packages:
   - apps/*
   - packages/*
 
-# Install scripts are blocked by default. These two are listed explicitly as
-# not needed: both ship prebuilt binaries. Set one to true only if it breaks.
+# Install scripts are blocked by default. These are listed explicitly as
+# not needed: all ship prebuilt binaries. Set one to true only if it breaks.
 allowBuilds:
+  esbuild: false
   sharp: false
   unrs-resolver: false

@@ -60,6 +60,14 @@ pnpm docker:ps
 
 You should see `postgres`, `api`, `web`, `adminer` and `mailpit`, with the first three marked `(healthy)`. The API waits for Postgres and the web app waits for the API, so give it a minute on the first start.
 
+Then create or update the database tables:
+
+```bash
+pnpm docker:db:migrate
+```
+
+This runs `drizzle-kit migrate` inside the API container against the dev database. Migrations never run on their own, so run it again whenever you pull changes that add files to `apps/api/drizzle/`. Running it when nothing is pending is safe and changes nothing.
+
 ### 3.3 Open the apps
 
 | What | URL | Shortcut |
@@ -89,6 +97,7 @@ Adminer login:
 * Watch logs with `pnpm docker:logs`, or one service with `pnpm docker:logs:api` / `pnpm docker:logs:web`.
 * Open a database shell with `pnpm docker:psql`.
 * After adding or upgrading a dependency, run `pnpm docker:up` again. It rebuilds the images and refreshes the `node_modules` inside the containers.
+* After changing a table in `apps/api/src/database/schema/`, generate a migration with `pnpm --filter @inventory/api db:generate --name <what_changed>`, review the SQL it writes to `apps/api/drizzle/`, then apply it with `pnpm docker:db:migrate`.
 * Attach a debugger (VS Code, Chrome DevTools) to the API on `localhost:9229`.
 * Stop for the day with `pnpm docker:down`. Your database data is kept.
 
@@ -107,8 +116,9 @@ Adminer login:
 Some people prefer running Node directly for faster debugging. Keep the database and mail in Docker:
 
 ```bash
-pnpm docker:services   # Postgres, Mailpit and Adminer only
-pnpm dev               # API on :4000 and web on :3000, both with hot reload
+pnpm docker:services                        # Postgres, Mailpit and Adminer only
+pnpm --filter @inventory/api db:migrate     # apply migrations to the dev database
+pnpm dev                                    # API on :4000 and web on :3000, both with hot reload
 ```
 
 This uses `apps/api/.env` and `apps/web/.env.local` from step 3.1. Do not run this at the same time as `pnpm docker:up`, the ports would clash. Run `pnpm docker:down` first.
@@ -118,9 +128,12 @@ Other useful commands on the host:
 ```bash
 pnpm lint
 pnpm typecheck
-pnpm test
+pnpm test        # unit tests, no database needed
+pnpm test:e2e    # API e2e tests, needs Postgres running
 pnpm build
 ```
+
+The e2e tests never use the dev database. They run on `inventory_test` on the same Postgres server, which they create and migrate on their own, and each test is rolled back when it ends. See [Tests and the scratch database](../README.md#tests-and-the-scratch-database).
 
 ## 5. Run in production
 
