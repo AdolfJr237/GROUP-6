@@ -1,8 +1,9 @@
 import { ConfigModule } from '@nestjs/config';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test } from '@nestjs/testing';
+import { bigint, pgTable } from 'drizzle-orm/pg-core';
 import type pg from 'pg';
-import { createPool, DatabaseModule, PG_POOL } from './database.module.js';
+import { createDatabase, createPool, DatabaseModule, PG_POOL } from './database.module.js';
 
 const UNREACHABLE_URL = 'postgres://user:pass@127.0.0.1:1/none';
 
@@ -13,9 +14,7 @@ describe('createPool', () => {
 
     // An 'error' event with no listener would throw here.
     expect(() => pool.emit('error', new Error('terminating connection'))).not.toThrow();
-    expect(logger.error).toHaveBeenCalledWith(
-      'Idle database client error: terminating connection',
-    );
+    expect(logger.error).toHaveBeenCalledWith('Idle database client error: terminating connection');
 
     await pool.end();
   });
@@ -24,6 +23,18 @@ describe('createPool', () => {
     const pool = createPool(UNREACHABLE_URL);
     expect(pool.options.connectionTimeoutMillis).toBe(5_000);
     expect((pool.options as { query_timeout?: number }).query_timeout).toBe(10_000);
+    await pool.end();
+  });
+});
+
+describe('createDatabase', () => {
+  it('maps camelCase keys to snake_case columns', async () => {
+    const pool = createPool(UNREACHABLE_URL);
+    const products = pgTable('products', { unitPrice: bigint({ mode: 'number' }) });
+
+    const { sql } = createDatabase(pool).select().from(products).toSQL();
+
+    expect(sql).toBe('select "unit_price" from "products"');
     await pool.end();
   });
 });

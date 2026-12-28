@@ -1,0 +1,84 @@
+import { applyDecorators } from '@nestjs/common';
+import { ApiOkResponse, ApiResponse, type ApiResponseOptions } from '@nestjs/swagger';
+import type { z } from 'zod';
+import {
+  ERROR_DESCRIPTIONS,
+  ERROR_MESSAGES,
+  ERROR_STATUS,
+  type ErrorCode,
+  type ErrorDetail,
+  type ErrorResponse,
+  errorResponseSchema,
+} from '../errors/index.js';
+import { paginatedSchema } from '../pagination/index.js';
+import { DEFAULT_LIMIT, MAX_LIMIT } from '../validation/index.js';
+
+export interface ErrorExample {
+  code: ErrorCode;
+  message?: string;
+  details?: ErrorDetail[];
+}
+
+export type DocumentedError = ErrorCode | ErrorExample;
+
+const EXAMPLE_DETAILS: Partial<Record<ErrorCode, ErrorDetail[]>> = {
+  E_VALIDATION: [{ field: 'limit', message: `Must be at most ${MAX_LIMIT}` }],
+};
+
+export function errorExample(error: DocumentedError): ErrorResponse {
+  const { code, message, details } = typeof error === 'string' ? { code: error } : error;
+  return {
+    statusCode: ERROR_STATUS[code],
+    code,
+    message: message ?? ERROR_MESSAGES[code],
+    details: details ?? EXAMPLE_DETAILS[code] ?? [],
+  };
+}
+
+// Codes that share a status are documented as one response with an example per code.
+export function errorResponses(...errors: DocumentedError[]): ApiResponseOptions[] {
+  const byStatus = new Map<number, ErrorResponse[]>();
+  for (const error of errors) {
+    const example = errorExample(error);
+    byStatus.set(example.statusCode, [...(byStatus.get(example.statusCode) ?? []), example]);
+  }
+  return [...byStatus].map(([status, examples]) => {
+    const codes = new Set(examples.map(({ code }) => code));
+    const description = [...codes].map((code) => ERROR_DESCRIPTIONS[code]).join(' ');
+    const [first] = examples;
+    if (examples.length === 1 && first) {
+      return { status, description, standardSchema: errorResponseSchema, example: first };
+    }
+    const seen = new Map<ErrorCode, number>();
+    const named = examples.map((example) => {
+      const count = (seen.get(example.code) ?? 0) + 1;
+      seen.set(example.code, count);
+      const name = count === 1 ? example.code : `${example.code}_${count}`;
+      return [name, { summary: example.message, value: example }];
+    });
+    return {
+      status,
+      description,
+      standardSchema: errorResponseSchema,
+      examples: Object.fromEntries(named),
+    };
+  });
+}
+
+export function ApiErrorResponses(...errors: DocumentedError[]) {
+  return applyDecorators(...errorResponses(...errors).map((options) => ApiResponse(options)));
+}
+
+export interface PaginatedResponseOptions<T extends z.ZodType> {
+  description: string;
+  item: T;
+  example: z.output<T>;
+}
+
+export function ApiPaginatedResponse<T extends z.ZodType>(options: PaginatedResponseOptions<T>) {
+  return ApiOkResponse({
+    description: options.description,
+    standardSchema: paginatedSchema(options.item),
+    example: { data: [options.example], meta: { page: 1, limit: DEFAULT_LIMIT, total: 1 } },
+  });
+}

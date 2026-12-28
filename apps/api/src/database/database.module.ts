@@ -27,7 +27,7 @@ export function createPool(connectionString: string, logger = new Logger('Databa
 }
 
 export function createDatabase(pool: pg.Pool): Database {
-  return drizzle({ client: pool, schema });
+  return drizzle({ client: pool, schema, casing: 'snake_case' });
 }
 
 @Global()

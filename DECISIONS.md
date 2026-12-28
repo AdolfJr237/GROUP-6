@@ -48,6 +48,16 @@ Record significant technical decisions here, including context, options consider
 **Decision.** An agreed exception, approved by the founder on 2026-12-24.
 * A bad migration is fixed by a new forward migration, or by restoring a dump taken with `pnpm docker:db:dump` (`pnpm docker:db:restore backups/<file>.dump`).
 * Drizzle's migrator records every applied migration in `drizzle.__drizzle_migrations` and only applies migrations newer than the last one recorded, all in one transaction. Running the migrate command twice is therefore a no op, which covers the playbook's "safe to run twice" rule without `information_schema` guards inside each migration.
-* The migrator also skips any migration whose timestamp is earlier than the last one applied. When two branches both add migrations, the branch merged second deletes its migration and generates it again after merging.
+* The migrator also skips any migration whose timestamp is earlier than the last one applied. When two branches both add migrations, the branch merged second deletes its migration and generates it again after merging. Its developer then resets the local database (`pnpm docker:db:reset`) or restores a dump taken before the old migration, because the old migration was already applied there. The `inventory_test` scratch database is simply dropped; the next e2e run creates and migrates it again.
 
 **Consequences.** Take a dump before applying a risky migration. A migration that has run anywhere shared is never edited; write a new one instead.
+
+## 2026-12-28 Snake case column names
+
+**Context.** Postgres folds unquoted names to lower case, so camelCase columns would need quotes in every hand written query, in Adminer and in the Python service's read only SQL. The API's JSON keys are camelCase.
+
+**Decision.** Approved by the founder on 2026-12-28.
+* Tables and columns are snake_case in Postgres.
+* The TypeScript schema uses camelCase keys with no explicit column names. Drizzle's `casing: 'snake_case'` maps them, set both where the app builds its Drizzle instance and in `drizzle.config.ts`, so queries and generated migrations agree.
+
+**Consequences.** `unitPrice` in code is `unit_price` in SQL. Raw `sql` templates are not mapped and spell columns in snake_case. Changing the casing later would rename every column, so it stays fixed.

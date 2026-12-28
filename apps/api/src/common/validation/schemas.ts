@@ -1,0 +1,80 @@
+import { z } from 'zod';
+
+// (MAX_PAGE - 1) * MAX_LIMIT = 99,999,900: an exact integer that also fits a 32 bit offset.
+export const MAX_PAGE = 1_000_000;
+export const MAX_LIMIT = 100;
+export const DEFAULT_LIMIT = 20;
+export const MAX_INT4 = 2_147_483_647;
+
+// Spelled without the i flag because JSON Schema patterns, and so Swagger, have no flags.
+const STRICT_UUID =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
+const WHOLE_NUMBER = /^\d+$/;
+
+const requiredOr =
+  (message: string) =>
+  (issue: { input?: unknown }): string =>
+    issue.input === undefined ? 'Required' : message;
+
+export function uuid() {
+  return z
+    .string({ error: requiredOr('Must be a UUID') })
+    .regex(STRICT_UUID, 'Must be a UUID')
+    .meta({ format: 'uuid' });
+}
+
+export function dateOnly() {
+  const message = 'Must be a real date in YYYY-MM-DD format';
+  // Postgres has no year 0000.
+  return z.iso
+    .date({ error: requiredOr(message) })
+    .refine((value) => !value.startsWith('0000'), message);
+}
+
+// The default fits an integer column. Bigint money passes { max: Number.MAX_SAFE_INTEGER }.
+export function nonNegativeInt({ max = MAX_INT4 } = {}) {
+  const tooBig = `Must be at most ${max}`;
+  return z
+    .int({
+      abort: true,
+      error: (issue) => {
+        if (issue.input === undefined) return 'Required';
+        return issue.code === 'too_big' ? tooBig : 'Must be a whole number';
+      },
+    })
+    .min(0, 'Must be zero or more')
+    .max(max, tooBig);
+}
+
+export function requiredText(maxLength = 255) {
+  return z
+    .string({ error: requiredOr('Must be text') })
+    .trim()
+    .min(1, 'Must not be blank')
+    .max(maxLength, `Must be at most ${maxLength} characters`)
+    .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
+}
+
+// Query values are strings and z.coerce.number() turns "" into 0, so blanks fail first.
+export function queryInt({ min = 0, max = MAX_INT4 } = {}) {
+  const tooBig = `Must be at most ${max}`;
+  return z
+    .string({ error: requiredOr('Must be a single value') })
+    .refine((value) => value !== '', { message: 'Must not be blank', abort: true })
+    .refine((value) => WHOLE_NUMBER.test(value), { message: 'Must be a whole number', abort: true })
+    .refine((value) => Number.isSafeInteger(Number(value)), { message: tooBig, abort: true })
+    .transform(Number)
+    .pipe(z.number().min(min, `Must be at least ${min}`).max(max, tooBig))
+    .meta({ type: 'integer', minimum: min, maximum: max });
+}
+
+export const paginationQuery = z.strictObject({
+  page: queryInt({ min: 1, max: MAX_PAGE })
+    .default(1)
+    .meta({ description: `Page number, from 1 to ${MAX_PAGE}. Defaults to 1.` }),
+  limit: queryInt({ min: 1, max: MAX_LIMIT })
+    .default(DEFAULT_LIMIT)
+    .meta({ description: `Items per page, from 1 to ${MAX_LIMIT}. Defaults to ${DEFAULT_LIMIT}.` }),
+});
+
+export type PaginationQuery = z.output<typeof paginationQuery>;

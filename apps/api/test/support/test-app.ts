@@ -1,15 +1,23 @@
-import type { INestApplication, ModuleMetadata } from '@nestjs/common';
+import type { INestApplication, InjectionToken, ModuleMetadata } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test } from '@nestjs/testing';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../../src/app.module.js';
+import { configureApp } from '../../src/app.setup.js';
 import type { Env } from '../../src/config/env.js';
 import type { Transaction } from '../../src/database/database.types.js';
 import { assertTestDatabaseUrl } from './database-url.js';
 import { TestDatabase } from './test-database.js';
 
-export type TestAppMetadata = Pick<ModuleMetadata, 'imports' | 'providers'>;
+export interface ProviderOverride {
+  readonly provide: InjectionToken;
+  readonly useValue: unknown;
+}
+
+export type TestAppMetadata = Pick<ModuleMetadata, 'imports' | 'providers'> & {
+  readonly overrides?: readonly ProviderOverride[];
+};
 
 export interface TestContext {
   readonly app: INestApplication<App>;
@@ -20,13 +28,16 @@ export async function createTestApp(
   db: Transaction,
   metadata: TestAppMetadata = {},
 ): Promise<INestApplication<App>> {
-  const moduleRef = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [AppModule, ...(metadata.imports ?? [])],
     providers: metadata.providers ?? [],
   })
     .overrideProvider(getDrizzleToken())
-    .useValue(db)
-    .compile();
+    .useValue(db);
+  for (const { provide, useValue } of metadata.overrides ?? []) {
+    builder.overrideProvider(provide).useValue(useValue);
+  }
+  const moduleRef = await builder.compile();
 
   const config = moduleRef.get<ConfigService<Env, true>>(ConfigService);
   try {
@@ -37,7 +48,7 @@ export async function createTestApp(
   }
 
   const app: INestApplication<App> = moduleRef.createNestApplication();
-  app.setGlobalPrefix('api');
+  configureApp(app);
   await app.init();
   return app;
 }

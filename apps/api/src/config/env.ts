@@ -8,6 +8,7 @@ export interface Env {
   SMTP_HOST: string;
   SMTP_PORT: number;
   SMTP_FROM: string;
+  SWAGGER_ENABLED: boolean;
 }
 
 export function validateEnv(raw: Record<string, unknown>): Env {
@@ -20,14 +21,18 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     return '';
   };
 
+  const nodeEnv = str('NODE_ENV', 'development') as Env['NODE_ENV'];
+  const swaggerEnabled = str('SWAGGER_ENABLED', nodeEnv === 'production' ? 'false' : 'true');
+
   const env: Env = {
-    NODE_ENV: str('NODE_ENV', 'development') as Env['NODE_ENV'],
+    NODE_ENV: nodeEnv,
     PORT: Number(str('PORT', '4000')),
     DATABASE_URL: str('DATABASE_URL'),
     CORS_ORIGIN: str('CORS_ORIGIN', 'http://localhost:3000'),
     SMTP_HOST: str('SMTP_HOST', 'localhost'),
     SMTP_PORT: Number(str('SMTP_PORT', '1025')),
     SMTP_FROM: str('SMTP_FROM', 'Inventory <no-reply@inventory.local>'),
+    SWAGGER_ENABLED: swaggerEnabled === 'true',
   };
 
   if (missing.length > 0) {
@@ -38,6 +43,9 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   }
   if (!Number.isInteger(env.PORT) || !Number.isInteger(env.SMTP_PORT)) {
     throw new Error('PORT and SMTP_PORT must be integers');
+  }
+  if (swaggerEnabled !== 'true' && swaggerEnabled !== 'false') {
+    throw new Error('SWAGGER_ENABLED must be true or false');
   }
   return env;
 }

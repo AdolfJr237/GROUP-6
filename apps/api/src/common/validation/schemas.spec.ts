@@ -1,0 +1,201 @@
+import type { z } from 'zod';
+import {
+  dateOnly,
+  MAX_INT4,
+  MAX_PAGE,
+  nonNegativeInt,
+  paginationQuery,
+  queryInt,
+  requiredText,
+  uuid,
+} from './schemas.js';
+
+function messages(schema: z.ZodType, value: unknown): string[] {
+  const result = schema.safeParse(value);
+  return result.success ? [] : result.error.issues.map((issue) => issue.message);
+}
+
+describe('uuid', () => {
+  it.each([
+    '0190f1a2-7b3c-7d4e-8f50-123456789abc',
+    '0190F1A2-7B3C-7D4E-BF50-123456789ABC',
+    'c9bf9e57-1685-4c89-bafb-ff5af830be8a',
+  ])('accepts %s', (value) => {
+    expect(uuid().parse(value)).toBe(value);
+  });
+
+  it.each([
+    ['a version 0 digit', '0190f1a2-7b3c-0d4e-8f50-123456789abc'],
+    ['a version 9 digit', '0190f1a2-7b3c-9d4e-8f50-123456789abc'],
+    ['a bad variant digit', '0190f1a2-7b3c-7d4e-cf50-123456789abc'],
+    ['the nil UUID', '00000000-0000-0000-0000-000000000000'],
+    ['the max UUID', 'ffffffff-ffff-ffff-ffff-ffffffffffff'],
+    ['no dashes', '0190f1a27b3c7d4e8f50123456789abc'],
+    ['a blank value', ''],
+    ['a number', 42],
+  ])('rejects %s', (_label, value) => {
+    expect(messages(uuid(), value)).toEqual(['Must be a UUID']);
+  });
+
+  it('reports a missing value as required', () => {
+    expect(messages(uuid(), undefined)).toEqual(['Required']);
+  });
+});
+
+describe('dateOnly', () => {
+  it.each(['2026-01-31', '2028-02-29', '2000-02-29', '0001-01-01', '9999-12-31'])(
+    'keeps %s as the same string',
+    (value) => {
+      expect(dateOnly().parse(value)).toBe(value);
+    },
+  );
+
+  it.each([
+    '0000-01-01',
+    '0000-02-29',
+    '2026-02-30',
+    '2026-02-29',
+    '1900-02-29',
+    '2026-04-31',
+    '2026-13-01',
+    '2026-1-05',
+    '2026-01-31T00:00:00Z',
+    ' 2026-01-31',
+    '',
+  ])('rejects %j', (value) => {
+    expect(messages(dateOnly(), value)).toEqual(['Must be a real date in YYYY-MM-DD format']);
+  });
+});
+
+describe('nonNegativeInt', () => {
+  it.each([0, 1, 1250, MAX_INT4])('accepts %d', (value) => {
+    expect(nonNegativeInt().parse(value)).toBe(value);
+  });
+
+  it('rejects a negative number', () => {
+    expect(messages(nonNegativeInt(), -1)).toEqual(['Must be zero or more']);
+  });
+
+  it.each([1.5, '5', '', null])('rejects %j as not a whole number', (value) => {
+    expect(messages(nonNegativeInt(), value)).toEqual(['Must be a whole number']);
+  });
+
+  it.each([MAX_INT4 + 1, 3_000_000_000, Number.MAX_SAFE_INTEGER + 2])(
+    'keeps an integer column in range by default, rejecting %d',
+    (value) => {
+      expect(messages(nonNegativeInt(), value)).toEqual(['Must be at most 2147483647']);
+    },
+  );
+
+  it('takes the safe integer range for bigint money', () => {
+    const money = nonNegativeInt({ max: Number.MAX_SAFE_INTEGER });
+
+    expect(money.parse(3_000_000_000)).toBe(3_000_000_000);
+    expect(money.parse(Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(messages(money, Number.MAX_SAFE_INTEGER + 2)).toEqual([
+      'Must be at most 9007199254740991',
+    ]);
+  });
+
+  it('reports a missing value as required', () => {
+    expect(messages(nonNegativeInt(), undefined)).toEqual(['Required']);
+  });
+});
+
+describe('requiredText', () => {
+  it('trims the value', () => {
+    expect(requiredText().parse('  Rice 5kg  ')).toBe('Rice 5kg');
+  });
+
+  it.each(['', '   ', '\t\n'])('rejects the blank value %j', (value) => {
+    expect(messages(requiredText(), value)).toEqual(['Must not be blank']);
+  });
+
+  it('counts the length after trimming', () => {
+    expect(requiredText(3).parse(' abc ')).toBe('abc');
+    expect(messages(requiredText(3), 'abcd')).toEqual(['Must be at most 3 characters']);
+  });
+
+  it.each(['a\u0000b', '\u0000', 'Rice\u0000'])(
+    'rejects %j, which Postgres cannot store',
+    (value) => {
+      expect(messages(requiredText(), value)).toEqual(['Must not contain a null character']);
+    },
+  );
+
+  it('rejects a value that is not text and reports a missing one as required', () => {
+    expect(messages(requiredText(), 5)).toEqual(['Must be text']);
+    expect(messages(requiredText(), undefined)).toEqual(['Required']);
+  });
+});
+
+describe('queryInt', () => {
+  const schema = queryInt({ min: 0, max: 10 });
+
+  it.each([
+    ['0', 0],
+    ['10', 10],
+    ['007', 7],
+  ])('turns %j into %d', (value, expected) => {
+    expect(schema.parse(value)).toBe(expected);
+  });
+
+  it('rejects a blank value instead of turning it into 0', () => {
+    expect(messages(schema, '')).toEqual(['Must not be blank']);
+  });
+
+  it.each([' 1', '1 ', '1.0', '-1', '+1', '1e2', '0x1', 'abc'])('rejects %j', (value) => {
+    expect(messages(schema, value)).toEqual(['Must be a whole number']);
+  });
+
+  it('enforces the bounds', () => {
+    expect(messages(schema, '11')).toEqual(['Must be at most 10']);
+    expect(messages(queryInt({ min: 1 }), '0')).toEqual(['Must be at least 1']);
+  });
+
+  it.each(['9'.repeat(400), '9007199254740993'])(
+    'answers a number too long for JavaScript with the range message',
+    (value) => {
+      expect(messages(schema, value)).toEqual(['Must be at most 10']);
+    },
+  );
+
+  it('defaults to the integer column range', () => {
+    expect(queryInt().parse(String(MAX_INT4))).toBe(MAX_INT4);
+    expect(messages(queryInt(), String(MAX_INT4 + 1))).toEqual(['Must be at most 2147483647']);
+  });
+
+  it('rejects a repeated parameter', () => {
+    expect(messages(schema, ['1', '2'])).toEqual(['Must be a single value']);
+  });
+});
+
+describe('paginationQuery', () => {
+  it('defaults page to 1 and limit to 20 when they are absent', () => {
+    expect(paginationQuery.parse({})).toEqual({ page: 1, limit: 20 });
+  });
+
+  it('accepts the bounds', () => {
+    expect(paginationQuery.parse({ page: String(MAX_PAGE), limit: '100' })).toEqual({
+      page: MAX_PAGE,
+      limit: 100,
+    });
+    expect(paginationQuery.parse({ page: '1', limit: '1' })).toEqual({ page: 1, limit: 1 });
+  });
+
+  it.each([
+    [{ page: '0' }, 'Must be at least 1'],
+    [{ page: String(MAX_PAGE + 1) }, `Must be at most ${MAX_PAGE}`],
+    [{ limit: '0' }, 'Must be at least 1'],
+    [{ limit: '101' }, 'Must be at most 100'],
+    [{ page: '' }, 'Must not be blank'],
+    [{ limit: '' }, 'Must not be blank'],
+  ])('rejects %j', (query, message) => {
+    expect(messages(paginationQuery, query)).toEqual([message]);
+  });
+
+  it('rejects unknown keys', () => {
+    const result = paginationQuery.safeParse({ page: '1', sort: 'name' });
+    expect(result.success).toBe(false);
+  });
+});

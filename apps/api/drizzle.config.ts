@@ -10,5 +10,7 @@ export default defineConfig({
   dialect: 'postgresql',
   schema: './src/database/schema/index.ts',
   out: './drizzle',
+  // Must match createDatabase() in src/database/database.module.ts.
+  casing: 'snake_case',
   dbCredentials: { url },
 });
