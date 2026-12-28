@@ -1,0 +1,369 @@
+# Core API Delivery Plan
+
+Status: approved by the founder on 2026-12-24. D8 is confirmed before Task 5.
+Branch: `feature-api`
+Builder: nest-builder, unless a task names another owner
+Reviewer: sentinel
+
+## How each task runs
+
+1. The lead posts the task summary and deliverables. The founder approves it or changes it.
+2. nest-builder implements that task and nothing else.
+3. sentinel reviews it. Findings go back to nest-builder, at most two rounds before the founder decides.
+4. The founder tests the task through Swagger and curl, then reviews it.
+5. The lead shows the commit message, then commits only that task's files. After that comes the next task's summary.
+
+Rules come from `apps/api/AGENTS.md` and `~/.claude/standards/engineering-playbook.md`, in that order. A task that adds a dependency names it in its summary, and nothing is installed before the founder approves it.
+
+## Scope
+
+**In this plan:** FR-01 to FR-05, FR-11, FR-12, FR-14, purchase orders, and restocking policies. NFR-01, 02, 05, 06, 07 and 09 shape every task.
+
+**Later phases:** the Python FastAPI service (FR-06 to FR-10: forecasting, risk scoring, the restocking engine and PuLP budget optimisation), the AI assistant (FR-13), email notifications, CSV imports, and sale voids and returns.
+
+## Decisions
+
+| # | Decision |
+|---|---|
+| D1 | NestJS is the only public API. It owns authentication, business isolation, the schema, the migrations and every write. The Python service is internal: it reads Postgres through a read only role and returns its results to NestJS, which stores and serves them. The web app and the AI assistant never call Python. |
+| D2 | Each user belongs to one business. Signing up creates a business and its Owner, and the Owner creates staff accounts. |
+| D3 | There are three roles: Owner, Manager and Staff (see the matrix below). |
+| D4 | Authentication uses `@nestjs/authentication`. Passwords are hashed with scrypt, built into Node. The client sends a short lived JWT access token in the `Authorization` header. A refresh token in an httpOnly cookie is stored hashed and rotated on every use; a reused one revokes the whole sign in. Logout revokes the refresh token. `@nestjs/throttler` rate limits sign up and login. |
+| D5 | The ORM is Drizzle (`drizzle-orm`, `@nestjs/drizzle`, `drizzle-kit`) on the existing `pg` pool. `drizzle-kit` generates SQL migrations, and an explicit command applies them. |
+| D6 | Zod validates every request through `StandardSchemaValidationPipe`, and `@nestjs/swagger` reads the same Zod schemas. |
+| D7 | Swagger UI is served at `/api/docs` and the JSON at `/api/docs-json`. Both are on by default in development and off in production unless `SWAGGER_ENABLED=true`. A markdown API guide follows in Task 16. |
+| D8 | Each business defines its own units of measure (piece, carton, kg, litre and so on), and quantities are whole numbers in the product's unit. **Confirm before Task 5.** |
+| D9 | Purchase orders are in scope. They tell the restocking engine what stock is on the way, and they become the target of approved recommendations. |
+| D10 | Notifications start as in app rules that NestJS evaluates: low stock, out of stock, expiring soon and expired. Email comes later. |
+
+## API conventions
+
+Task 2 sets these up, and every later task follows them.
+
+* **Paths and keys:** every route is under `/api`, and JSON keys are camelCase.
+* **IDs:** UUID v7 from Postgres 18's `uuidv7()`. Every id path parameter is validated as a UUID.
+* **Money:** an integer in the currency's minor units, stored as bigint. Each business has one currency (an ISO 4217 code), set at sign up. The API returns the same integer, so `unitPrice: 1250` means 12.50.
+* **Quantities:** integers.
+* **Dates:** date only values such as expiry dates use `YYYY-MM-DD`. Date times are ISO 8601 in UTC. "Today" means today in the business's timezone.
+* **Missing values:** missing text or dates come back as `""`, and numbers are never empty. Swagger examples contain no `null`.
+* **Lists:** take `?page=1&limit=20`, with `limit` at most 100. They answer `{ "data": [...], "meta": { "page", "limit", "total" } }`. A page past the end answers 200 with an empty list and the real total.
+* **Single records and status codes:** single records come back as the object itself. Create answers 201, read and update 200, and logout 204.
+* **Errors:** every error has the shape `{ "statusCode", "code", "message", "details" }`, with `code` taken from a closed `E_` list documented in Swagger:
+
+  | Status | Meaning |
+  |---|---|
+  | 400 | Malformed request |
+  | 401 | Missing or invalid token |
+  | 403 | Role not allowed |
+  | 404 | Record missing, or it belongs to another business |
+  | 409 | Conflict, such as a duplicate SKU or not enough stock |
+  | 422 | Validation failure |
+
+  Database messages never reach the client.
+* **Business isolation:**
+  * The `businessId` comes only from the token.
+  * Every query filters by it in the same SQL statement.
+  * Another business's record answers 404, never 403.
+* **Deactivation:** products, suppliers, users and units are deactivated, never deleted.
+* **Stock:**
+  * `stock_movements` is an append only ledger, and batches hold the remaining quantity.
+  * Sales take stock from the batch that expires first (FEFO).
+  * Every stock change runs in one transaction with row locks, and stock never goes below zero.
+* **SQL does the work:** sums, counts, ordering and paging happen in SQL.
+
+## Roles
+
+| Action | Owner | Manager | Staff |
+|---|---|---|---|
+| Users, business settings, budget and restocking policies | ✓ | | |
+| Products, categories, units, suppliers | ✓ | ✓ | view |
+| Stock adjustments, purchase orders | ✓ | ✓ | |
+| Approve restocking recommendations (later phase) | ✓ | ✓ | |
+| Record sales, receive stock, view stock and batches | ✓ | ✓ | ✓ |
+| Notifications and analytics | ✓ | ✓ | ✓ |
+
+## Target data model
+
+| Table | Holds |
+|---|---|
+| `businesses` | Name, currency, timezone and settings such as the expiry warning window |
+| `users` | Business, email (unique), full name, password hash, role, active flag |
+| Auth store tables | Refresh tokens and token families, as `@nestjs/authentication` defines them |
+| `units` | Units of measure for each business |
+| `suppliers` | Contact details and the default lead time in days |
+| `categories` | Product categories for each business |
+| `products` | SKU (unique within a business), unit, category, prices, preferred supplier, lead time, expiry tracking, reorder level, active flag |
+| `batches` | Product, batch code, quantity received and remaining, unit cost, received date, expiry date, supplier, purchase order line |
+| `stock_movements` | Append only ledger: type, signed quantity, batch, reason, reference, user, time |
+| `sales`, `sale_items`, `sale_item_batches` | Sales, their lines, and which batches each line consumed |
+| `purchase_orders`, `purchase_order_items` | Incoming stock: status, expected delivery date, quantities ordered and received |
+| `restock_policies`, product policy columns | Budget, coverage days and safety stock: the inputs the Python engine reads |
+| `notifications`, read state | Alerts, and which users have read them |
+
+## Done means, for every endpoint
+
+* The success case passes, and a read back proves the stored values.
+* Each filter has its own test. Lists are tested on the first page, the last page and a page past the end, and an empty list answers 200.
+* An unknown id answers 404. Another business's id answers 404 on every id route and never appears in lists or totals.
+* A request with no token answers 401, and a role that isn't allowed answers 403.
+* Each validation error answers 422: a bad enum, a bad date, a bad UUID, `to` before `from`, `limit` over the cap, `page` 0, and blank values.
+* Swagger has a summary, a description, the params, and one example per status, with no `null`.
+* Typecheck, lint, the unit tests and the e2e tests pass. The tests run on the scratch database, with each test inside a transaction that is rolled back.
+* A real curl against the local server answers 2xx.
+
+## Tasks
+
+### Task 1. Database layer and test harness
+
+**Goal:** add Drizzle and migrations, and a test setup that never touches development data.
+
+**Deliverables:**
+* The dependencies `drizzle-orm`, `@nestjs/drizzle` and `drizzle-kit` (dev).
+* Drizzle wired to the existing pool in `DatabaseModule`, with `drizzle.config.ts` and a schema folder.
+* The scripts `db:generate` and `db:migrate` in `apps/api`, and `docker:db:migrate` at the root.
+* A scratch database, `inventory_test`, that the e2e setup creates and migrates before the run. Each test runs in a transaction that is rolled back afterwards.
+* D1 and D5 recorded in `DECISIONS.md`, which closes the open ORM item there.
+
+**Done when:**
+* Migrations run cleanly on the development database and on the scratch database.
+* A self test of the harness shows that rows written during a test are gone afterwards.
+
+### Task 2. API conventions: Swagger, errors, validation, pagination
+
+**Goal:** give every later endpoint the same shape and the same documentation.
+
+**Deliverables:**
+* The dependencies `@nestjs/swagger` and `zod`.
+* Swagger set up in `main.ts` with a bearer auth scheme, and `SWAGGER_ENABLED` validated at boot.
+* A global exception filter and the closed `E_` code list.
+* A global `StandardSchemaValidationPipe`.
+* Shared schemas for the pagination query, UUID params, date only strings and non negative integers. Blank values are rejected.
+* A helper for paginated responses.
+* The health endpoints documented in Swagger, as the reference example.
+* An "API conventions" section in `apps/api/AGENTS.md`.
+
+**Done when:**
+* `/api/docs` loads.
+* A 404 and a 422 come back in the error shape.
+* Unit tests cover the filter and the shared schemas.
+
+### Task 3. Businesses, users and authentication (FR-01)
+
+**Goal:** sign up, login and logout, with the business taken from the token.
+
+**Deliverables:**
+* The dependencies `@nestjs/authentication` and `@nestjs/throttler`.
+* The tables `businesses`, `users` and the auth store tables.
+* The endpoints `POST /auth/register` (creates the business and its Owner), `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` and `GET /auth/me`.
+* Every route requires a token unless it is marked public.
+* The current user and `businessId` reach services as method parameters.
+* Rate limits on login and register.
+* Token secret and lifetime env vars, validated at boot.
+
+**Done when:**
+* register, login, me, refresh and logout work in sequence, and a refresh after logout fails.
+* A reused refresh token revokes its family.
+* A deactivated user cannot log in.
+* A wrong password and an unknown email get the same answer.
+
+### Task 4. Roles and user management (FR-14)
+
+**Goal:** enforce the role matrix and let the Owner manage staff.
+
+**Deliverables:**
+* A `@Roles()` decorator and guard.
+* Owner only endpoints:
+  * `GET /users`
+  * `POST /users`
+  * `GET /users/:id`
+  * `PATCH /users/:id` (name and role)
+  * `POST /users/:id/deactivate`
+  * `POST /users/:id/activate`
+  * `POST /users/:id/reset-password` (the Owner sets a temporary password)
+* Deactivating a user revokes their tokens. The last active Owner cannot be demoted or deactivated.
+
+**Done when:**
+* Each role gets 403 where the matrix says it should.
+* Another business's user answers 404.
+
+### Task 5. Business settings and units of measure
+
+**Goal:** settings for each business and its own units. Confirm D8 first.
+
+**Deliverables:**
+* `GET /business` and `PATCH /business` (Owner) for name, timezone and expiry warning days. The currency is fixed at sign up.
+* Units of measure: `GET /units`, `POST /units`, `PATCH /units/:id`, `POST /units/:id/deactivate` and `POST /units/:id/activate`.
+* A small default set of units created at sign up.
+
+**Done when:**
+* Unit names are unique within a business.
+* A unit that products use cannot be deactivated.
+* The usual isolation tests pass.
+
+### Task 6. Suppliers
+
+**Goal:** suppliers with their lead times.
+
+**Deliverables:**
+* `GET /suppliers` (search and active filters), `POST /suppliers`, `GET /suppliers/:id`, `PATCH /suppliers/:id`, `POST /suppliers/:id/deactivate` and `POST /suppliers/:id/activate`.
+* Supplier fields: name, contact name, phone, email, address, lead time days and notes.
+
+**Done when:** the "Done means" checklist passes.
+
+### Task 7. Categories and products (FR-02)
+
+**Goal:** add, view, update and deactivate products.
+
+**Deliverables:**
+* Categories: list, create, update, deactivate. Names are unique within a business.
+* Products:
+  * Fields: SKU (unique within a business), name, description, category, unit, selling price, cost price, preferred supplier, lead time days (overrides the supplier's), tracks expiry, shelf life days, reorder level and active flag.
+  * The list filters by search (name or SKU), category, supplier, active and low stock.
+  * Each product shows `onHand`, summed in SQL.
+  * Products can be deactivated and activated.
+
+**Done when:**
+* A duplicate SKU answers 409.
+* An inactive product cannot be sold or ordered. Tasks 10 and 11 enforce this, and their tests prove it.
+
+### Task 8. Batches and receiving stock (FR-03, FR-05)
+
+**Goal:** stock arrives in batches with expiry dates.
+
+**Deliverables:**
+* `POST /stock/receipts`, which records:
+  * the product, the quantity and the unit cost
+  * the batch code, generated when it is absent
+  * the received date
+  * the expiry date, required when the product tracks expiry
+  * the supplier
+
+  It creates a batch and a RECEIPT movement in one transaction.
+* `GET /batches`, filtered by product, supplier, expiring within N days, expired, and in stock.
+* `GET /batches/:id`.
+* `GET /stock`, which shows `onHand`, the nearest expiry and the stock value at cost for each product.
+* The receiving service is reusable, because Task 11 calls it.
+
+**Done when:**
+* The batch and the movement are written together or not at all.
+* The expiry rules hold.
+
+### Task 9. Stock adjustments and movement history (FR-03)
+
+**Goal:** record corrections and write offs, and show the ledger.
+
+**Deliverables:**
+* `POST /stock/adjustments` (Owner, Manager), which records a batch, a signed quantity, a reason (DAMAGED, EXPIRED, LOST, COUNT_CORRECTION or OTHER) and a note. It locks the batch and never lets stock go below zero.
+* `GET /stock/movements`, filtered by product, batch, type and date range, with pagination.
+
+**Done when:**
+* An adjustment below zero answers 409.
+* The ledger sum equals each batch's remaining quantity.
+
+### Task 10. Sales (FR-04)
+
+**Goal:** record sales and retrieve sales history.
+
+**Deliverables:**
+* `POST /sales` (all roles):
+  * Each line has a product, a quantity and an optional unit price, which defaults to the product's selling price.
+  * `soldAt` defaults to now.
+  * Each line takes stock FEFO from batches that have stock and have not expired, locking those batches.
+  * If there isn't enough sellable stock, the sale answers 409 `E_INSUFFICIENT_STOCK` and saves nothing.
+  * The sale, its lines, its batch allocations and its SALE movements are written together, and the totals are stored.
+* `GET /sales`, filtered by date range, product and the user who recorded it, with pagination.
+* `GET /sales/:id`, which returns the lines and their allocations.
+
+**Done when:**
+* Expired batches are never sold.
+* When two sales race for the last units, only one succeeds.
+* The stored totals equal the lines.
+
+### Task 11. Purchase orders
+
+**Goal:** track incoming stock and receive it against the order.
+
+**Deliverables:**
+* The statuses DRAFT, ORDERED, PARTIALLY_RECEIVED, RECEIVED and CANCELLED.
+* The endpoints:
+  * `POST /purchase-orders`
+  * `PATCH /purchase-orders/:id` (only while it is a draft)
+  * `POST /purchase-orders/:id/order`
+  * `POST /purchase-orders/:id/cancel`
+  * `POST /purchase-orders/:id/receive` (lines with quantity, expiry date and batch code, through the Task 8 service)
+  * the list and the detail
+* Each product shows `incomingQuantity`: the quantity ordered on open orders minus what has arrived.
+* Roles: Owner and Manager create, order and cancel; every role can receive.
+
+**Done when:**
+* An invalid status change answers 409.
+* Receiving more than was ordered is rejected.
+* A partial receipt keeps the order open.
+
+### Task 12. Restocking policies
+
+**Goal:** store the inputs the restocking engine needs. Nothing is calculated in this task.
+
+**Deliverables:**
+* A business policy (Owner): the purchasing budget and its period, default coverage days, and default safety stock.
+* Product overrides (Owner, Manager): safety stock and coverage days.
+
+**Done when:** the values are validated and round trip exactly.
+
+### Task 13. Notifications (FR-11)
+
+**Goal:** alert users about shortages and approaching expiry dates.
+
+**Deliverables:**
+* The dependency `@nestjs/schedule`.
+* The notification rules:
+
+  | Type | When |
+  |---|---|
+  | LOW_STOCK | `onHand` is at or below the reorder level |
+  | OUT_OF_STOCK | `onHand` is 0 |
+  | EXPIRING_SOON | A batch with stock left expires within the warning window |
+  | EXPIRED | A batch with stock left is past its expiry date |
+
+* When the rules run: a daily job, plus a check after any stock change to the affected product.
+* At most one open notification for each type and product or batch. It is resolved when its condition clears.
+* `GET /notifications` (unread filter, pagination), `GET /notifications/unread-count`, `POST /notifications/:id/read` and `POST /notifications/read-all`.
+* Read state is kept for each user.
+
+**Done when:**
+* Each rule fires and resolves.
+* Running the rules twice creates no duplicates.
+
+### Task 14. Analytics (FR-12)
+
+**Goal:** the statistics the dashboard needs.
+
+**Deliverables:**
+* `GET /analytics/summary`: active products, stock value at cost, low stock, out of stock and expiring soon counts, and sales total and count over a date range.
+* `GET /analytics/sales-trend?from&to&interval=day|week|month`, with the buckets cut in the business's timezone.
+* `GET /analytics/top-products?from&to&limit&by=quantity|revenue`.
+* `GET /analytics/stock-by-category`.
+
+**Done when:** every number is proven against rows the test created, including a bucket that crosses midnight in the business's timezone.
+
+### Task 15. Demo data seed (optional)
+
+**Goal:** realistic data for manual testing and the frontend.
+
+**Deliverables:** a command that creates a demo business with users, products, batches and about six months of sales. It may optionally use a public retail dataset from Kaggle. It runs only against a development database, and the founder runs it.
+
+### Task 16. API guide (owner: scribe)
+
+**Goal:** `docs/API.md`, which describes the auth flow, headers and error codes, and each endpoint with its params, JSON and curl. It matches Swagger.
+
+## Later phases
+
+* **Python FastAPI service:**
+  * forecasts, stockout and expiry risk, and the restocking engine (FR-06 to FR-10, NFR-10)
+  * a read only database role for the service
+  * recommendations stored by NestJS, with approval creating a draft purchase order
+* **AI assistant:** read only tools backed by these endpoints (FR-13, NFR-12).
+* **Further features:**
+  * email notifications through the existing SMTP setup
+  * sale voids and returns
+  * CSV import of products and sales history
