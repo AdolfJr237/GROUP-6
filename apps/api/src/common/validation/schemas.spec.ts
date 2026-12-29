@@ -58,6 +58,8 @@ describe('dateOnly', () => {
     '1900-02-29',
     '2026-04-31',
     '2026-13-01',
+    '0000-13-01',
+    '0000-00-00',
     '2026-1-05',
     '2026-01-31T00:00:00Z',
     ' 2026-01-31',
@@ -72,9 +74,15 @@ describe('nonNegativeInt', () => {
     expect(nonNegativeInt().parse(value)).toBe(value);
   });
 
-  it('rejects a negative number', () => {
-    expect(messages(nonNegativeInt(), -1)).toEqual(['Must be zero or more']);
-  });
+  it.each([-1, -2_147_483_649, -1e20, Number.MIN_SAFE_INTEGER - 1])(
+    'rejects the negative number %d as below zero, even past the safe range',
+    (value) => {
+      expect(messages(nonNegativeInt(), value)).toEqual(['Must be zero or more']);
+      expect(messages(nonNegativeInt({ max: Number.MAX_SAFE_INTEGER }), value)).toEqual([
+        'Must be zero or more',
+      ]);
+    },
+  );
 
   it.each([1.5, '5', '', null])('rejects %j as not a whole number', (value) => {
     expect(messages(nonNegativeInt(), value)).toEqual(['Must be a whole number']);

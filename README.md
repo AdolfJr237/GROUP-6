@@ -33,6 +33,7 @@ Requirements: Docker Desktop (or Docker Engine with Compose v2), Node 24 and cor
 ```bash
 pnpm install          # installs workspace deps on the host (editor types, lint)
 pnpm docker:init      # creates .env files from the examples and builds images
+openssl rand -base64 48  # paste it after JWT_SECRET= in .env (the API will not start without it)
 pnpm docker:up        # starts everything in the background
 pnpm docker:ps        # all services should be healthy
 pnpm docker:db:migrate  # applies database migrations
@@ -87,6 +88,8 @@ System `PostgreSQL`, server `postgres`, and the user, password and database from
 ### Docker, production style
 
 Copy `.env.production.example` to `.env.production` and fill it in first. The prod stack uses optimised images, runs as a non root user on a read only filesystem, does not publish Postgres, and has no Mailpit.
+
+Production has no way to migrate the database yet, so it starts without tables. See section 5.4 of the [Setup Guide](docs/SETUP.md).
 
 | Command | What it does |
 |---|---|

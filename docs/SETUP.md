@@ -42,7 +42,17 @@ This copies the example files without overwriting anything you already have:
 | `apps/api/.env` | `apps/api/.env.example` | API when run outside Docker |
 | `apps/web/.env.local` | `apps/web/.env.example` | Web app when run outside Docker |
 
-The defaults work as they are. Only change ports in `.env` if something else on your machine already uses 3000, 4000, 5432, 8080, 8025 or 1025.
+One value has no default: `JWT_SECRET`, which signs the sign in tokens. The API refuses to start until it is at least 32 characters long. Generate one:
+
+```bash
+openssl rand -base64 48
+```
+
+Paste the output after `JWT_SECRET=` in `.env`, and the same value in `apps/api/.env` if you also run the API outside Docker. Keep it out of git and never reuse it in production.
+
+Everything else works as it is. Only change ports in `.env` if something else on your machine already uses 3000, 4000, 5432, 8080, 8025 or 1025. `ACCESS_TOKEN_TTL` (default `15m`) and `REFRESH_TOKEN_TTL` (default `7d`, at most `30d`) set how long tokens last, and a sign in ends after 30 days however often it refreshes.
+
+The API keeps the sign in in a `__Host-refresh_token` cookie that is always `Secure`, even in dev. Chrome and Firefox accept a Secure cookie from `http://localhost`, and so does curl 8.7.1, the one macOS ships, in a cookie jar. Safari has been known to refuse Secure cookies over plain `http://localhost`; if Safari signs you out after 15 minutes in dev, use Chrome or Firefox locally.
 
 ### 3.2 Start the stack
 
@@ -150,20 +160,29 @@ Fill in every value. In particular:
 | Variable | What to put |
 |---|---|
 | `POSTGRES_PASSWORD` | A strong secret, e.g. `openssl rand -hex 32`. Required. |
-| `CORS_ORIGIN` | The public URL of the web app, e.g. `https://app.example.com`. Required. |
+| `CORS_ORIGIN` | The web app's bare origin, e.g. `https://app.example.com`: lowercase, no trailing slash, no path, no default port. Required. Never `*`, because the sign in cookie is sent with requests. The web app and the API must share a registrable domain (see 5.3). |
+| `JWT_SECRET` | Signs the sign in tokens. Its own value, never the dev one: `openssl rand -base64 48`. Required, at least 32 characters. Changing it makes every access token invalid at once; browsers then get a new one through the refresh cookie. |
 | `NEXT_PUBLIC_API_URL` | The public URL of the API as the browser sees it, e.g. `https://api.example.com`. Required. |
+| `TRUST_PROXY_HOPS` | How many reverse proxies sit in front of the API: `1` for the setup in 5.3. Required. Sign in rate limits count per client address, and with a wrong value every client shares one counter, or clients can fake their address. |
 | `BIND_ADDR` | Host interface for the app ports. Keep `127.0.0.1` (see 5.3). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Your real email provider. Required. |
 | `IMAGE_TAG` | A version for the images, e.g. a git tag or commit SHA |
 
 Never commit `.env.production`. It is already in `.gitignore`. On a real server, prefer injecting these values from your platform's secret manager.
 
+**Upgrading an existing `.env.production`.** Sign in added required values. Before the next `pnpm docker:prod:up`:
+
+1. Add `JWT_SECRET` with a fresh value from `openssl rand -base64 48`. Never copy the dev value.
+2. Add `TRUST_PROXY_HOPS=1` for one reverse proxy in front of the API. Do not set `0` just to silence the error: behind a proxy every client would then share one sign in rate limit.
+3. Make sure `CORS_ORIGIN` is the bare origin, with no trailing slash or path, or the API refuses to start and names the entry by its position.
+4. Run `pnpm docker:prod:config --quiet` and fix what it names, then run it again until it passes. It stops at the first missing value and only checks that each value is there. The API checks their formats, such as `CORS_ORIGIN` and the length of `JWT_SECRET`, when it starts.
+
 `NEXT_PUBLIC_API_URL` is baked into the web app when the image is built. If you change it, rebuild with `pnpm docker:prod:build`.
 
 ### 5.2 Build and start
 
 ```bash
-pnpm docker:prod:config   # optional: prints the final config and fails early on missing values
+pnpm docker:prod:config --quiet   # optional: fails on the first missing value; without --quiet it prints every secret
 pnpm docker:prod:up       # builds the images and starts the stack
 pnpm docker:prod:ps       # api and web should become (healthy)
 ```
@@ -172,10 +191,11 @@ The web app listens on `WEB_PORT` (default 3000) and the API on `API_PORT` (defa
 
 ### 5.3 Put a reverse proxy in front
 
-The containers speak plain HTTP. On a real server, put a reverse proxy such as Caddy, Nginx or Traefik (or your cloud load balancer) in front to:
+The containers speak plain HTTP. The web app and the API must share a registrable domain, for example `app.example.com` and `api.example.com`, because the refresh cookie is `SameSite=Lax` and a browser would not send it from another site. On a real server, put a reverse proxy such as Caddy, Nginx or Traefik (or your cloud load balancer) in front to:
 
 * terminate HTTPS for your domains,
 * send `app.example.com` to port 3000 and `api.example.com` to port 4000,
+* put the client's address last in `X-Forwarded-For` on requests to the API, and pass the original `Host` on. Caddy and Traefik do both by default; in Nginx set `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and `proxy_set_header Host $host;`, because the API's CSRF check compares the browser's `Origin` with `Host`. Each proxy in the chain counts as one hop in `TRUST_PROXY_HOPS`,
 * keep the app ports private. By default the prod stack publishes them on `127.0.0.1` only (`BIND_ADDR` in `.env.production`), because Docker's port rules bypass host firewalls such as UFW. Only change `BIND_ADDR` to `0.0.0.0` if the proxy runs on a different machine, and then firewall those ports at your cloud provider.
 
 ### 5.4 Operating it
@@ -192,11 +212,17 @@ The containers speak plain HTTP. On a real server, put a reverse proxy such as C
 
 `pnpm docker:prod:clean` deletes the production database volume. It asks you to type `inventory-prod` and takes a dump to `backups/` first.
 
+**Production has no way to migrate the database yet.** The production API image contains only the built app: no `drizzle-kit`, no `apps/api/drizzle` folder and no production migrate script, and `pnpm docker:db:migrate` only reaches the dev stack. A migration path has to be built before the first production deploy; that work belongs to the platform side (bastion), and until it exists the production database stays without tables.
+
 ## 6. Troubleshooting
 
 Work through these one at a time.
 
 **`Set POSTGRES_PASSWORD in your env file`.** The env file is missing. Run `pnpm env:init` for dev, or create `.env.production` for prod.
+
+**`Missing required environment variables: JWT_SECRET` or `JWT_SECRET must be at least 32 characters`.** In dev the API container stays unhealthy until it has a secret. Set `JWT_SECRET` in `.env` as shown in 3.1, then run `pnpm docker:up` again.
+
+**`Set JWT_SECRET in .env.production` (or `Set TRUST_PROXY_HOPS in .env.production`).** In production, `pnpm docker:prod:up` stops before starting anything. Add the value as described under "Upgrading an existing `.env.production`" in 5.1, then run `pnpm docker:prod:up` again.
 
 **`port is already allocated`.** Another program uses that port. Change the matching `*_PORT` in `.env` and run `pnpm docker:up` again.
 

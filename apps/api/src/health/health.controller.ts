@@ -1,4 +1,5 @@
 import { Controller, Get, HttpStatus, Inject, Res } from '@nestjs/common';
+import { Public } from '@nestjs/authentication';
 import {
   ApiOkResponse,
   ApiOperation,
@@ -16,6 +17,7 @@ import {
 } from './index.js';
 
 @ApiTags('health')
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(@Inject(PG_POOL) private readonly pool: pg.Pool) {}

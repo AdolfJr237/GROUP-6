@@ -11,7 +11,7 @@ const STRICT_UUID =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
 const WHOLE_NUMBER = /^\d+$/;
 
-const requiredOr =
+export const requiredOr =
   (message: string) =>
   (issue: { input?: unknown }): string =>
     issue.input === undefined ? 'Required' : message;
@@ -27,7 +27,7 @@ export function dateOnly() {
   const message = 'Must be a real date in YYYY-MM-DD format';
   // Postgres has no year 0000.
   return z.iso
-    .date({ error: requiredOr(message) })
+    .date({ error: requiredOr(message), abort: true })
     .refine((value) => !value.startsWith('0000'), message);
 }
 
@@ -39,7 +39,8 @@ export function nonNegativeInt({ max = MAX_INT4 } = {}) {
       abort: true,
       error: (issue) => {
         if (issue.input === undefined) return 'Required';
-        return issue.code === 'too_big' ? tooBig : 'Must be a whole number';
+        if (issue.code === 'too_big') return tooBig;
+        return issue.code === 'too_small' ? 'Must be zero or more' : 'Must be a whole number';
       },
     })
     .min(0, 'Must be zero or more')

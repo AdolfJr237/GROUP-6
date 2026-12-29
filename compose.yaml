@@ -42,6 +42,12 @@ services:
       SMTP_FROM: ${SMTP_FROM:-Inventory <no-reply@inventory.local>}
       # Empty when unset, so the API picks its default from NODE_ENV.
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-}
+      # Empty when unset: the API then refuses to start and names the variable.
+      JWT_SECRET: ${JWT_SECRET:-}
+      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-}
+      REFRESH_TOKEN_TTL: ${REFRESH_TOKEN_TTL:-}
+      # Empty when unset, so the API trusts no proxy.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-}
     depends_on:
       postgres:
         condition: service_healthy

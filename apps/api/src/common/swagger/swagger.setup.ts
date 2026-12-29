@@ -10,6 +10,7 @@ const DESCRIPTION = [
   'Every error has the same shape: statusCode, code, message and details. Branch on code, which comes from a closed list of E_ values; details lists field errors for E_VALIDATION and is an empty array otherwise.',
   'Lists take page and limit and answer data and meta.',
   'The health endpoints are the one exception to the error shape: their 503 keeps the health body.',
+  'Signed in routes take the short lived access token as Authorization: Bearer <token>. The refresh token is never in a body: it lives in the httpOnly __Host-refresh_token cookie, which only refresh and logout read. A browser write (POST, PUT, PATCH or DELETE) from an origin the API does not trust answers 403 E_FORBIDDEN, whatever the route.',
 ].join('\n\n');
 
 export function createSwaggerConfig(version: string): Omit<OpenAPIObject, 'paths'> {

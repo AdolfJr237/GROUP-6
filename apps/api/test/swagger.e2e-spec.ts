@@ -6,7 +6,7 @@ import { useTestApp } from './support/test-app.js';
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 interface OpenApiDocument {
-  info: { title: string; version: string };
+  info: { title: string; version: string; description: string };
   paths: Record<string, Record<string, Record<string, Json>>>;
   components: { schemas: Record<string, Json>; securitySchemes: Record<string, Json> };
 }
@@ -52,6 +52,9 @@ describe('Swagger (e2e)', () => {
       const doc = await fetchDocument();
 
       expect(doc.info).toMatchObject({ title: 'Inventory API', version });
+      expect(doc.info.description).toContain('Authorization: Bearer <token>');
+      expect(doc.info.description).toContain('httpOnly __Host-refresh_token cookie');
+      expect(doc.info.description).toContain('answers 403 E_FORBIDDEN');
       expect(doc.components.securitySchemes.bearer).toEqual({
         type: 'http',
         scheme: 'bearer',
@@ -76,6 +79,56 @@ describe('Swagger (e2e)', () => {
       expect(exampleOf(ready['200'])).toEqual({ status: 'ok', database: 'up' });
       expect(exampleOf(ready['503'])).toEqual({ status: 'error', database: 'down' });
       expect(paths['/api/health']?.get?.summary).toBe('Readiness check');
+    });
+
+    it('documents every auth endpoint with its examples, and the bearer token only on /me', async () => {
+      const { paths, components } = await fetchDocument();
+      const expected: Array<[string, string, string[]]> = [
+        ['/api/auth/register', 'post', ['201', '409', '422', '429', '500']],
+        ['/api/auth/login', 'post', ['200', '401', '403', '422', '429', '500']],
+        ['/api/auth/refresh', 'post', ['200', '401', '500']],
+        ['/api/auth/logout', 'post', ['204', '500']],
+        ['/api/auth/me', 'get', ['200', '401', '500']],
+      ];
+
+      for (const [path, method, statuses] of expected) {
+        const operation = paths[path]?.[method] as Record<string, Json>;
+        const responses = operation.responses as Record<string, Json>;
+        expect(operation.summary).toEqual(expect.any(String));
+        expect(operation.description).toEqual(expect.any(String));
+        expect(Object.keys(responses).sort()).toEqual([...statuses].sort());
+        for (const status of statuses.filter((code) => code !== '204')) {
+          expect({ path, status, example: exampleOf(responses[status]) }).toEqual({
+            path,
+            status,
+            example: expect.any(Object),
+          });
+        }
+        expect(operation.security).toEqual(path === '/api/auth/me' ? [{ bearer: [] }] : undefined);
+      }
+
+      const login = paths['/api/auth/login']?.post?.responses as Record<string, Json>;
+      expect(exampleOf(login['401'])).toMatchObject({ code: 'E_INVALID_CREDENTIALS' });
+      expect(exampleOf(login['403'])).toMatchObject({ code: 'E_ACCOUNT_DEACTIVATED' });
+      expect(exampleOf(login['429'])).toMatchObject({ code: 'E_RATE_LIMITED' });
+      const register = paths['/api/auth/register']?.post?.responses as Record<string, Json>;
+      expect(exampleOf(register['409'])).toMatchObject({ code: 'E_EMAIL_TAKEN' });
+      expect(register['201']).toMatchObject({ headers: { 'Set-Cookie': expect.any(Object) } });
+      for (const limited of [login, register]) {
+        expect(limited['429']).toMatchObject({
+          headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+        });
+      }
+      expect(login['401']).not.toHaveProperty('headers');
+
+      expect(components.schemas.RegisterBody).toMatchObject({
+        additionalProperties: false,
+        example: expect.objectContaining({ email: 'ada@example.com' }),
+      });
+      expect(components.schemas.LoginBody).toMatchObject({ example: expect.any(Object) });
+      expect(Object.keys(components.schemas)).toEqual(
+        expect.arrayContaining(['AuthSession', 'AuthUser', 'AuthBusiness', 'AccessToken', 'Me']),
+      );
     });
 
     it('documents 500 in the error shape on every operation', async () => {

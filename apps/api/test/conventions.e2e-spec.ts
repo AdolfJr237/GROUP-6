@@ -25,6 +25,14 @@ describe('API conventions (e2e)', () => {
       });
     });
 
+    it('never names the framework in an X-Powered-By header', async () => {
+      const found = await http().get('/api/health/live').expect(200);
+      const missing = await http().get('/api/nope').expect(404);
+
+      expect(found.headers).not.toHaveProperty('x-powered-by');
+      expect(missing.headers).not.toHaveProperty('x-powered-by');
+    });
+
     it('answers a malformed JSON body with 400 and no parser text', async () => {
       const res = await http()
         .post('/api/probe')
@@ -123,6 +131,17 @@ describe('API conventions (e2e)', () => {
         field: '',
         message: 'Further validation errors were omitted',
       });
+    });
+
+    it('answers an array over its limit in our own wording', async () => {
+      const lines = Array.from({ length: 101 }, () => ({ productId: VALID_ID }));
+      const res = await http()
+        .post('/api/probe')
+        .send({ name: 'Rice', quantity: 1, expiresOn: '2026-01-31', lines })
+        .expect(422);
+      expect(res.body).toEqual(
+        validationError([{ field: 'lines', message: 'Must have at most 100 items' }]),
+      );
     });
 
     it('reports a missing body field as required', async () => {

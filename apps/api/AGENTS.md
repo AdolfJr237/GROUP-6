@@ -27,7 +27,7 @@ A route handler can return a web `Response`, a `ReadableStream` or an async gene
 
 Nest's packages are ESM only, and this project is ESM too: relative imports end in `.js`, `__dirname` doesn't exist (use `import.meta.dirname`), and tests run on Vitest, so mocks are `vi.fn()`, not `jest.fn()`.
 
-In this project, `src/main.ts` creates the app, applies `configureApp()` from `src/app.setup.ts` (the `/api` prefix, validation, the error filter and Swagger, shared with the e2e tests) and listens on `PORT` (4000 by default). `src/app.module.ts` is the root module that imports the others, and `src/health` exposes liveness and readiness checks used by Docker. Unit tests sit beside the code as `*.spec.ts`. e2e tests are `test/*.e2e-spec.ts`, and their shared helpers are in `test/support/`. Vitest runs them: `pnpm test` and `pnpm test:e2e` in `apps/api`, or `pnpm --filter @inventory/api test` and `pnpm --filter @inventory/api test:e2e` from the repo root.
+In this project, `src/main.ts` creates the app, applies `configureApp()` from `src/app.setup.ts` (the `/api` prefix, validation, the error filter, Swagger, CORS, the CSRF check and the trusted proxy count, shared with the e2e tests) and listens on `PORT` (4000 by default). `src/app.module.ts` is the root module that imports the others, and `src/health` exposes liveness and readiness checks used by Docker. Unit tests sit beside the code as `*.spec.ts`. e2e tests are `test/*.e2e-spec.ts`, and their shared helpers are in `test/support/`. Vitest runs them: `pnpm test` and `pnpm test:e2e` in `apps/api`, or `pnpm --filter @inventory/api test` and `pnpm --filter @inventory/api test:e2e` from the repo root.
 
 When a task says how to test, follow it. When it says nothing, cover the behaviour you change with focused tests rather than adding broad e2e suites.
 
@@ -35,13 +35,13 @@ When a task says how to test, follow it. When it says nothing, cover the behavio
 
 `src/database/database.module.ts` owns the `pg` pool (`PG_POOL`) and registers Drizzle on it through `@nestjs/drizzle`. Inject the database with `@InjectDrizzle()` and type it as `Database` from `src/database/database.types.ts`; a service that takes part in a caller's transaction accepts a `Transaction` parameter. Tables live in `src/database/schema/` and are exported from its `index.ts`. Drizzle maps camelCase keys to snake_case columns through `casing: 'snake_case'`, set in both `createDatabase()` and `drizzle.config.ts`, which must stay the same. Write schema keys in camelCase and never pass a column name: `unitPrice: bigint({ mode: 'number' })` becomes `unit_price`. Raw `sql` templates are not mapped, so they spell columns in snake_case. Migrations are generated with `pnpm db:generate --name <name>`, never written by hand, and applied only by `pnpm db:migrate` (`pnpm docker:db:migrate` from the repo root for the Docker stack).
 
-`vitest.config.e2e.ts` points every e2e run at `<database>_test` on the same server, never the dev database. e2e tests call `useTestApp()` from `test/support/test-app.ts`, which refuses to start when the app's `DATABASE_URL` does not name a `_test` database, and injects an open transaction as the Drizzle database, rolled back after each test. `useTestApp({ imports, providers, overrides })` adds test only modules and swaps providers, for example a pool that fails. e2e files run one at a time (`fileParallelism: false`), because they share the scratch database and would block on each other's locks.
+`vitest.config.e2e.ts` points every e2e run at `<database>_test` on the same server, never the dev database, and pins the token lifetimes, `TRUST_PROXY_HOPS`, `CORS_ORIGIN` and `SWAGGER_ENABLED`, so a developer's `apps/api/.env` cannot change what the tests expect. e2e tests call `useTestApp()` from `test/support/test-app.ts`, which refuses to start when the app's `DATABASE_URL` does not name a `_test` database, and injects an open transaction as the Drizzle database, rolled back after each test. `useTestApp({ imports, providers, overrides })` adds test only modules and swaps providers, for example a pool that fails. e2e files run one at a time (`fileParallelism: false`), because they share the scratch database and would block on each other's locks.
 
 `db.transaction()` inside the app becomes a savepoint. Inside a `db.transaction()` callback use only `tx`, never `this.db`: the harness cannot catch that mistake, because in tests `this.db` is the same transaction, while in production it runs on another connection and can deadlock or lose atomicity. Transaction options such as `isolationLevel` or `accessMode` are ignored inside the test transaction, because a nested `transaction()` takes no options. Within one test, send requests one at a time, because everything shares one connection. A statement that fails outside `db.transaction()` aborts the test transaction, so later queries in that test fail too. Queries made directly on `PG_POOL` are outside the test transaction.
 
 ## API conventions
 
-Every endpoint follows these. `configureApp()` in `src/app.setup.ts` wires the prefix, the pipe, the filter and Swagger for both `main.ts` and the e2e tests, so never set them anywhere else.
+Every endpoint follows these. `configureApp()` in `src/app.setup.ts` wires the prefix, the pipe, the filter, Swagger, CORS and the CSRF check for both `main.ts` and the e2e tests, so never set them anywhere else.
 
 **Paths and bodies.** Every route is under `/api` and JSON keys are camelCase. A single record comes back as the object itself. Create answers 201, read and update 200, and an answer with no body 204.
 
@@ -56,7 +56,7 @@ Every endpoint follows these. `configureApp()` in `src/app.setup.ts` wires the p
 
 - Shared schemas live in `src/common/validation`: `paginationQuery`, `uuid()`, `dateOnly()`, `nonNegativeInt({ max })`, `requiredText(maxLength)` and `queryInt({ min, max })`. They also reject what Postgres would refuse with a 500: `requiredText()` refuses the `\u0000` character and `dateOnly()` the year 0000.
 - Bodies and queries are `z.strictObject`, so an unknown key answers 422.
-- Every array in a request schema takes a `.max()`. `details` stops after 50 entries and then ends with `{ "field": "", "message": "Further validation errors were omitted" }`.
+- Every array in a request schema takes a `.max()` with our own wording, such as `.max(100, 'Must have at most 100 items')`, because Zod's default reads `Too big: expected array to have <=100 items`. `details` stops after 50 entries and then ends with `{ "field": "", "message": "Further validation errors were omitted" }`.
 - Query values are strings. Never use `z.coerce.number()`, which turns `?limit=` into 0. Use `queryInt()`, which rejects blanks.
 - A module keeps its request schemas in `<module>.validator.ts` and its response schemas and types in `<module>.types.ts`, and re-exports both from its `index.ts`. That barrel never exports the module, controller or service, so the controller imports from it without an import cycle, and `AppModule` imports `<module>.module.js` directly.
 - The validated body or query is named `payload`. A path parameter keeps its own name.
@@ -99,3 +99,41 @@ get(@Param('id', { schema: uuid() }) id: string) {
 - The default `E_VALIDATION` example names `limit`, which only fits list routes. Every other route passes its own field in the object form: `@ApiErrorResponses({ code: 'E_VALIDATION', details: [{ field: 'name', message: 'Must not be blank' }] })`. The same form sets a route specific `message`.
 - Routes that need a token add `@ApiBearerAuth()`; the scheme is registered as `bearer`.
 - `src/health/health.controller.ts` is the reference. `test/swagger.e2e-spec.ts` builds the whole document and fails on any `null`.
+
+## Authentication
+
+`src/auth` signs people in with `@nestjs/authentication` (https://docs.nestjs.com/security/authentication.md). Its guard is global, so every route needs a valid access token unless its controller or handler is marked `@Public()` from `@nestjs/authentication`. Health, register, login, refresh and logout are public. A test only controller that needs no token marks itself `@Public()` too, as `test/support/conventions-probe.ts` does.
+
+On every request the guard checks the token, then `JwtAuth.validate()` loads the user in one query by the token's user id and business id, and answers 401 `E_UNAUTHENTICATED` when the user is missing or deactivated. The role comes from that row, never from the token, so a role change or a deactivation applies on the next request.
+
+`@CurrentUser()` from `@nestjs/authentication` gives the handler a `Principal`, `{ userId, businessId, role }`. `businessId` comes only from the token. The controller passes it to the service as a parameter, and every query filters by it in the same statement. Never take a business id from the body, the query or the path.
+
+```ts
+@ApiBearerAuth()
+@Get()
+list(@CurrentUser() principal: Principal, @Query({ schema: listSuppliersQuery }) payload: ListSuppliersQuery) {
+  return this.suppliers.list(principal.businessId, payload);
+}
+```
+
+Register and login answer the access token in the body. The refresh token travels only in the `__Host-refresh_token` cookie: `HttpOnly`, `Secure` in every environment, `SameSite=Lax`, `Path=/`, no `Domain`, and a `Max-Age` of `REFRESH_TOKEN_TTL`. The `__Host-` prefix makes browsers refuse that cookie from any other site or subdomain, and a request that carries it twice counts as carrying none. With `Path=/` the browser sends it with every request to the API, but only refresh and logout read it. `RefreshCookie` in `src/auth/refresh-cookie.ts` sets and clears it with the same attributes, and nothing else touches it. `POST /api/auth/refresh` trades the cookie for a new access token and a new cookie, and a refresh token used twice revokes its whole family and logs a warning with only the user id and the family id. However often it refreshes, a sign in ends 30 days after it started (`SESSION_ABSOLUTE_TTL`), so `REFRESH_TOKEN_TTL` is at most 30d.
+
+Because the browser sends a cookie, CORS allows credentials and `CORS_ORIGIN` must list exact origins, never `*`. `env.ts` parses it once into a trimmed list, which both CORS and the CSRF check use. `configureApp()` turns on Nest's CSRF protection (`app.enableCsrfProtection()`) with those origins trusted: a POST, PUT, PATCH or DELETE that a browser marks cross origin (`Sec-Fetch-Site`, or an `Origin` that is neither this host nor trusted) answers 403 `E_FORBIDDEN` before any guard runs. Same origin pages such as Swagger UI, the trusted web app, and clients that send neither header (curl, other servers) pass. Reads are never blocked, so a GET must never change anything.
+
+Refresh tokens are stored in `refresh_tokens` by `DrizzleRefreshTokenStore`, which `test/refresh-token-store.e2e-spec.ts` runs against the package's store contract. Its `user_id` is text with no foreign key, because that contract uses ids that are not UUIDs. The contract's concurrent cases are deferred to Task 4, because they need several connections and the harness has one.
+
+Register (5 an hour) and login (5 a minute) are throttled per IP with `@nestjs/throttler` and answer 429 `E_RATE_LIMITED` with `Retry-After`. The counters are in memory, so each instance counts on its own. No other route is throttled; a route opts in with `@UseGuards(ThrottlerGuard)` and `@Throttle()`. The IP is `req.ip`: with `TRUST_PROXY_HOPS` set to the number of reverse proxies in front (0 by default, 1 in production), Express reads it from `X-Forwarded-For` past exactly that many proxies. It is never `true`, which would let a client pick its own address.
+
+Passwords are hashed with scrypt at N=2^15, r=8, p=3 (`PASSWORD_HASHING` in `src/auth/auth.options.ts`), about 200 ms and 32 MiB a hash. A hash stored with other parameters is replaced the next time its owner logs in.
+
+The auth error codes:
+
+- `E_INVALID_CREDENTIALS` (401): a wrong password and an unknown email get the same answer, and the unknown email still pays for a hash.
+- `E_ACCOUNT_DEACTIVATED` (403): only when the password is right. A wrong password gets the 401 above.
+- `E_EMAIL_TAKEN` (409): emails are trimmed and lowercased before the unique check. The `users_email_normalized` check only refuses surrounding spaces and capitals, because `btrim` strips nothing else, so any other code that writes emails must normalize them with the same rule as `accountEmail()`.
+- `E_UNAUTHENTICATED` (401): a missing, malformed, forged or expired access token, an unknown or deactivated user, and every refresh that fails.
+- `E_FORBIDDEN` (403): also a cross origin write refused by the CSRF check.
+
+Passwords, hashes, tokens and `JWT_SECRET` never appear in a response or a log line, and `test/auth-logging.e2e-spec.ts` checks it.
+
+e2e tests that sign in use `test/support/auth.ts`. Pass `useTestApp({ overrides: [FAST_PASSWORD_HASHER] })`, because a hash at the real cost takes about 200 ms and 32 MiB. `registerOwner(app)` creates a business with its owner and returns the session with its `refreshCookie`, `login(app, email)` does the same for an existing user, and `bearer(accessToken)` builds the `Authorization` header. `signAccessToken(claims)` signs a token the API would never issue, for forged, expired or cross business cases.

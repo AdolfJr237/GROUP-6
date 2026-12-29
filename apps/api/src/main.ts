@@ -9,10 +9,6 @@ async function bootstrap() {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
 
   configureApp(app);
-  app.enableCors({
-    origin: config.get('CORS_ORIGIN', { infer: true }).split(','),
-    credentials: true,
-  });
   // Lets Docker's SIGTERM close the HTTP server and the DB pool cleanly.
   app.enableShutdownHooks();
 

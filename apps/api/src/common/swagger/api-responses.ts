@@ -1,5 +1,10 @@
 import { applyDecorators } from '@nestjs/common';
-import { ApiOkResponse, ApiResponse, type ApiResponseOptions } from '@nestjs/swagger';
+import {
+  ApiOkResponse,
+  ApiResponse,
+  type ApiResponseCommonMetadata,
+  type ApiResponseOptions,
+} from '@nestjs/swagger';
 import type { z } from 'zod';
 import {
   ERROR_DESCRIPTIONS,
@@ -25,6 +30,22 @@ const EXAMPLE_DETAILS: Partial<Record<ErrorCode, ErrorDetail[]>> = {
   E_VALIDATION: [{ field: 'limit', message: `Must be at most ${MAX_LIMIT}` }],
 };
 
+type ResponseHeaders = NonNullable<ApiResponseCommonMetadata['headers']>;
+
+const ERROR_HEADERS: Partial<Record<ErrorCode, ResponseHeaders>> = {
+  E_RATE_LIMITED: {
+    'Retry-After': {
+      description: 'How many seconds to wait before trying again.',
+      schema: { type: 'integer', minimum: 1 },
+    },
+  },
+};
+
+function headersFor(codes: Iterable<ErrorCode>): { headers?: ResponseHeaders } {
+  const headers = Object.assign({}, ...[...codes].map((code) => ERROR_HEADERS[code] ?? {}));
+  return Object.keys(headers).length > 0 ? { headers } : {};
+}
+
 export function errorExample(error: DocumentedError): ErrorResponse {
   const { code, message, details } = typeof error === 'string' ? { code: error } : error;
   return {
@@ -47,7 +68,13 @@ export function errorResponses(...errors: DocumentedError[]): ApiResponseOptions
     const description = [...codes].map((code) => ERROR_DESCRIPTIONS[code]).join(' ');
     const [first] = examples;
     if (examples.length === 1 && first) {
-      return { status, description, standardSchema: errorResponseSchema, example: first };
+      return {
+        status,
+        description,
+        standardSchema: errorResponseSchema,
+        example: first,
+        ...headersFor(codes),
+      };
     }
     const seen = new Map<ErrorCode, number>();
     const named = examples.map((example) => {
@@ -61,6 +88,7 @@ export function errorResponses(...errors: DocumentedError[]): ApiResponseOptions
       description,
       standardSchema: errorResponseSchema,
       examples: Object.fromEntries(named),
+      ...headersFor(codes),
     };
   });
 }

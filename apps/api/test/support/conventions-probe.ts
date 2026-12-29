@@ -1,3 +1,4 @@
+import { Public } from '@nestjs/authentication';
 import { Body, Controller, Get, Module, Param, Post, Query } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { sql } from 'drizzle-orm';
@@ -22,12 +23,13 @@ export const createProbeBody = z.strictObject({
   expiresOn: dateOnly(),
   lines: z
     .array(z.strictObject({ productId: uuid() }))
-    .max(100)
+    .max(100, 'Must have at most 100 items')
     .optional(),
 });
 
 export type CreateProbeBody = z.output<typeof createProbeBody>;
 
+@Public()
 @Controller('probe')
 class ConventionsProbeController {
   constructor(@InjectDrizzle() private readonly db: Database) {}
