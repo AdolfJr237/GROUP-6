@@ -74,8 +74,18 @@ describe('readCookie', () => {
     ['two of them', '__Host-refresh_token=first; __Host-refresh_token=second'],
     ['two of them with the same value', '__Host-refresh_token=abc; __Host-refresh_token=abc'],
     ['two of them, one empty', '__Host-refresh_token=abc; __Host-refresh_token='],
-    ['a name with 16,000 spaces inside it', `a${' '.repeat(16_000)}b=1`],
   ])('finds nothing in %s', (_label, header) => {
     expect(readCookie(header, '__Host-refresh_token')).toBeUndefined();
+  });
+
+  // Timed by hand, because a test timeout cannot interrupt synchronous code.
+  it('reads a name with 200,000 spaces inside it in linear time', () => {
+    const header = `a${' '.repeat(200_000)}b=1`;
+    const started = performance.now();
+    const value = readCookie(header, '__Host-refresh_token');
+    const elapsed = performance.now() - started;
+
+    expect(value).toBeUndefined();
+    expect(elapsed).toBeLessThan(1_000);
   });
 });

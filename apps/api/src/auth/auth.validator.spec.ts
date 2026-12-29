@@ -171,6 +171,11 @@ describe('currencyCode and timeZone', () => {
     expect(timeZone().parse(value)).toBe(value);
   });
 
+  it('lists only current names that Node does not list, so an ICU upgrade that adds one fails here', () => {
+    const nodeZones = new Set(Intl.supportedValuesOf('timeZone'));
+    expect(CURRENT_TIME_ZONE_NAMES.filter((zone) => nodeZones.has(zone))).toEqual([]);
+  });
+
   it.each([
     'America/Argentina/Buenos_aires',
     'America/Argentina/Comodrivadavia',
@@ -195,7 +200,7 @@ describe('currencyCode and timeZone', () => {
   ])('rejects %s, a wrong spelling that Intl would still match', (value) => {
     expect(() => new Intl.DateTimeFormat('en', { timeZone: value })).not.toThrow();
     expect(messages(timeZone(), value)).toEqual([
-      'Must be an IANA time zone, such as Africa/Lagos',
+      'Must be a current IANA time zone name, such as Africa/Lagos',
     ]);
   });
 
@@ -222,9 +227,11 @@ describe('currencyCode and timeZone', () => {
     'Australia/ACT',
     'Australia/LHI',
     'Australia/NSW',
+    'Asia/Tel_Aviv',
+    'Europe/Belfast',
   ])('rejects the time zone %j', (value) => {
     expect(messages(timeZone(), value)).toEqual([
-      'Must be an IANA time zone, such as Africa/Lagos',
+      'Must be a current IANA time zone name, such as Africa/Lagos',
     ]);
   });
 });

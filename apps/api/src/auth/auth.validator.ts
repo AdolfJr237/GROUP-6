@@ -60,7 +60,7 @@ const TIME_ZONES = new Set([
 
 const EMAIL_MESSAGE = 'Must be an email address';
 const CURRENCY_MESSAGE = 'Must be an ISO 4217 currency code, such as USD';
-const TIME_ZONE_MESSAGE = 'Must be an IANA time zone, such as Africa/Lagos';
+const TIME_ZONE_MESSAGE = 'Must be a current IANA time zone name, such as Africa/Lagos';
 const TOO_LONG_PASSWORD = `Must be at most ${MAX_PASSWORD_LENGTH} characters`;
 
 // Trimmed and lowercased before the format check, so stored and looked up emails always match.
@@ -116,7 +116,10 @@ export function timeZone() {
       .string({ error: requiredOr(TIME_ZONE_MESSAGE) })
       // Exact spelling only, because the Python service's zoneinfo is case sensitive on Linux.
       .refine((value) => TIME_ZONES.has(value), TIME_ZONE_MESSAGE)
-      .meta({ description: 'IANA time zone name, such as Africa/Lagos or UTC.' })
+      .meta({
+        description:
+          'IANA time zone name, such as Africa/Lagos or UTC, spelled exactly. Old aliases such as Asia/Tel_Aviv are refused, so send the current name, Asia/Jerusalem.',
+      })
   );
 }
 

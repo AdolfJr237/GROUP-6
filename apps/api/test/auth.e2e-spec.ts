@@ -32,7 +32,7 @@ function errorBody(code: ErrorCode, details: ErrorDetail[] = []) {
 
 const UNAUTHENTICATED = errorBody('E_UNAUTHENTICATED');
 const FORBIDDEN = errorBody('E_FORBIDDEN');
-const TIME_ZONE_MESSAGE = 'Must be an IANA time zone, such as Africa/Lagos';
+const TIME_ZONE_MESSAGE = 'Must be a current IANA time zone name, such as Africa/Lagos';
 
 const tokenOf = (cookie: string): string => cookie.slice(cookie.indexOf('=') + 1);
 
