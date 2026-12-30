@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PasswordHasher } from '@nestjs/authentication';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, eq, ilike, or } from 'drizzle-orm';
+import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { AppException } from '../common/errors/index.js';
 import { type Paginated, pageOffset, toPaginated } from '../common/pagination/index.js';
 import { isUniqueViolation } from '../database/database-errors.js';
@@ -35,7 +35,7 @@ export class UsersService {
       .select(userColumns)
       .from(users)
       .where(where)
-      .orderBy(asc(users.fullName), asc(users.id))
+      .orderBy(asc(sql`lower(${users.fullName})`), asc(users.id))
       .limit(payload.limit)
       .offset(pageOffset(payload));
     const total = await this.db.$count(users, where);

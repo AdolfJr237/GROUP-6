@@ -299,18 +299,17 @@ describe('User access (e2e)', () => {
         ...saved,
         credentialsVersion: before.credentialsVersion + 1,
       });
-      const tokens = await ctx.db
-        .select({ revoked: refreshTokens.revoked })
-        .from(refreshTokens)
-        .where(eq(refreshTokens.userId, staff.id));
-      expect(tokens).toEqual([{ revoked: false }]);
-      // Activate revokes nothing and leaves the version alone, so the user is active with a live
-      // refresh token, and only the credentials version is left to refuse the old session.
+      // Only the credentials version is left to refuse the old session.
       await call('activate', staff.id, owner.accessToken).expect(200);
       expect(await stored(staff.id)).toMatchObject({
         isActive: true,
         credentialsVersion: before.credentialsVersion + 1,
       });
+      const tokens = await ctx.db
+        .select({ revoked: refreshTokens.revoked })
+        .from(refreshTokens)
+        .where(eq(refreshTokens.userId, staff.id));
+      expect(tokens).toEqual([{ revoked: false }]);
       const stale = await me(session.accessToken).expect(401);
       expect(stale.body).toEqual(errorBody('E_UNAUTHENTICATED'));
       const refused = await refresh(session.refreshCookie).expect(401);

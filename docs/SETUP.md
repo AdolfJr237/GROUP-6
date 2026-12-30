@@ -230,6 +230,8 @@ Work through these one at a time.
 
 **Status card shows API `unreachable`.** The API is not up yet or crashed. Check `pnpm docker:ps`, then `pnpm docker:logs:api`.
 
+**A route answers 500 and `pnpm docker:logs:api` says a relation or column does not exist.** The database is missing a newer migration. Run `pnpm docker:db:migrate`.
+
 **Status card shows Database `down`.** The API cannot reach Postgres. If you changed `POSTGRES_PASSWORD` after the database was first created, the old password is still stored in the volume. Run `pnpm docker:db:reset` (this deletes dev data).
 
 **Changes in my code do not show up.** Make sure you edit files under `apps/*/src`. On Linux or WSL, uncomment `WATCHPACK_POLLING` in `compose.dev.yaml` and restart.

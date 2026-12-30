@@ -43,6 +43,13 @@
       "when": 1798577325690,
       "tag": "0005_add_users_credentials_version",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798641676607,
+      "tag": "0006_add_units_and_business_expiry_warning_days",
+      "breakpoints": true
     }
   ]
 }

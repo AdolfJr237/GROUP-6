@@ -8,6 +8,7 @@ import {
   queryBoolean,
   queryInt,
   requiredText,
+  uniqueName,
   uuid,
 } from './schemas.js';
 
@@ -154,6 +155,55 @@ describe('requiredText', () => {
   it('rejects a value that is not text and reports a missing one as required', () => {
     expect(messages(requiredText(), 5)).toEqual(['Must be text']);
     expect(messages(requiredText(), undefined)).toEqual(['Required']);
+  });
+});
+
+describe('uniqueName', () => {
+  it('composes a decomposed accent, so both spellings of Café are one name', () => {
+    expect(uniqueName().parse('Cafe\u0301')).toBe('Caf\u00e9');
+    expect(uniqueName().parse('Caf\u00e9')).toBe('Caf\u00e9');
+  });
+
+  it.each([' Piece   Box ', 'Piece Box', 'Piece\tBox', '\u00a0Piece\u3000\n Box\u2028'])(
+    'turns %j into "Piece Box"',
+    (value) => {
+      expect(uniqueName().parse(value)).toBe('Piece Box');
+    },
+  );
+
+  it.each(['', '   ', '\t\n', '\u00a0\u3000\u2003'])(
+    'rejects %j, which is blank once tidied',
+    (value) => {
+      expect(messages(uniqueName(), value)).toEqual(['Must not be blank']);
+    },
+  );
+
+  it('counts the length after tidying', () => {
+    expect(uniqueName(9).parse('  Piece    Box ')).toBe('Piece Box');
+    expect(uniqueName(4).parse('Cafe\u0301')).toBe('Caf\u00e9');
+    expect(messages(uniqueName(9), 'Piece Boxs')).toEqual(['Must be at most 9 characters']);
+  });
+
+  it.each(['a\u0000b', '\u0000', 'Piece\u0000'])(
+    'rejects %j, which Postgres cannot store',
+    (value) => {
+      expect(messages(uniqueName(), value)).toEqual(['Must not contain a null character']);
+    },
+  );
+
+  it('rejects a value that is not text and reports a missing one as required', () => {
+    expect(messages(uniqueName(), 5)).toEqual(['Must be text']);
+    expect(messages(uniqueName(), undefined)).toEqual(['Required']);
+  });
+
+  // Swagger documents a body from its input form, and the tidying must not hide it as a transform.
+  it.each(['input', 'output'] as const)('stays a plain string in its %s JSON Schema', (io) => {
+    expect(z.toJSONSchema(uniqueName(50), { io })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      minLength: 1,
+      maxLength: 50,
+    });
   });
 });
 

@@ -61,7 +61,7 @@ export class UsersController {
   @ApiOperation({
     summary: "List the business's users",
     description:
-      'Answers a page of the users in your business, deactivated ones included, ordered by full name and then id. Filter by role, by isActive, or by search, which matches part of the full name or the email in any case. Only the Owner may call it.',
+      'Answers a page of the users in your business, deactivated ones included, ordered by full name ignoring case and then id. Filter by role, by isActive, or by search, which matches part of the full name or the email in any case. Only the Owner may call it.',
   })
   @ApiPaginatedResponse({
     description: 'A page of users, with the total that match the filters.',

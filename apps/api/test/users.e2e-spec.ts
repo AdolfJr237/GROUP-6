@@ -94,6 +94,21 @@ describe('Users (e2e)', () => {
       expect(res.body).not.toHaveProperty('data.0.passwordHash');
     });
 
+    it('sorts a full name typed in lowercase among the capitalised ones, then by id', async () => {
+      const owner = await signUpOwner('Ada Owner');
+      const chidi = await add(owner.business.id, { role: 'staff', fullName: 'Chidi Eze' });
+      const bola = await add(owner.business.id, { role: 'staff', fullName: 'bola ade' });
+      const twins = [
+        await add(owner.business.id, { role: 'staff', fullName: 'dayo bello' }),
+        await add(owner.business.id, { role: 'staff', fullName: 'Dayo Bello' }),
+      ].map(({ id }) => id);
+
+      const res = await list(owner.accessToken).expect(200);
+
+      expect(idsOf(res)).toEqual([owner.user.id, bola.id, chidi.id, ...twins.sort()]);
+      expect(metaOf(res).total).toBe(5);
+    });
+
     it('pages through the list: the first page, the last page and a page past the end', async () => {
       const owner = await signUpOwner('Ada Owner');
       const added: string[] = [];

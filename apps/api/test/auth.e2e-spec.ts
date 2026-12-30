@@ -11,7 +11,7 @@ import {
   type ErrorCode,
   type ErrorDetail,
 } from '../src/common/errors/index.js';
-import { businesses, refreshTokens, users } from '../src/database/schema/index.js';
+import { businesses, refreshTokens, units, users } from '../src/database/schema/index.js';
 import {
   bearer,
   FAST_PASSWORD_HASHER,
@@ -39,6 +39,15 @@ type DocumentedPaths = Record<string, Record<string, DocumentedOperation | undef
 const UNAUTHENTICATED = errorBody('E_UNAUTHENTICATED');
 const FORBIDDEN = errorBody('E_FORBIDDEN');
 const TIME_ZONE_MESSAGE = 'Must be a current IANA time zone name, such as Africa/Lagos';
+const DEFAULT_UNITS_BY_NAME = [
+  { name: 'Carton', abbreviation: 'ctn', isActive: true },
+  { name: 'Gram', abbreviation: 'g', isActive: true },
+  { name: 'Kilogram', abbreviation: 'kg', isActive: true },
+  { name: 'Litre', abbreviation: 'L', isActive: true },
+  { name: 'Millilitre', abbreviation: 'ml', isActive: true },
+  { name: 'Pack', abbreviation: 'pk', isActive: true },
+  { name: 'Piece', abbreviation: 'pc', isActive: true },
+];
 
 const tokenOf = (cookie: string): string => cookie.slice(cookie.indexOf('=') + 1);
 
@@ -92,6 +101,12 @@ describe('Auth (e2e)', () => {
     const req = http().post('/api/auth/logout');
     return cookie === undefined ? req : req.set('Cookie', cookie);
   };
+  const unitsOf = (businessId: string) =>
+    ctx.db
+      .select({ name: units.name, abbreviation: units.abbreviation, isActive: units.isActive })
+      .from(units)
+      .where(eq(units.businessId, businessId))
+      .orderBy(units.name);
 
   describe('POST /api/auth/register', () => {
     it('creates the business and its owner, signs the owner in and stores only hashes', async () => {
@@ -185,6 +200,54 @@ describe('Auth (e2e)', () => {
         .where(eq(businesses.name, 'Another Shop'));
       expect(owners).toHaveLength(1);
       expect(shops).toEqual([]);
+    });
+
+    it('starts every new business with its own seven default units, all active', async () => {
+      const first = await registerOwner(ctx.app);
+      const second = await registerOwner(ctx.app);
+
+      expect(await unitsOf(first.business.id)).toEqual(DEFAULT_UNITS_BY_NAME);
+      expect(await unitsOf(second.business.id)).toEqual(DEFAULT_UNITS_BY_NAME);
+    });
+
+    it('leaves no business and no units behind when the owner cannot be created', async () => {
+      const taken = await registerOwner(ctx.app);
+      const unitsBefore = await ctx.db.$count(units);
+
+      const res = await http()
+        .post('/api/auth/register')
+        .send(registerInput({ email: taken.email, businessName: 'Rolled Back Shop' }))
+        .expect(409);
+      expect(res.body).toEqual(errorBody('E_EMAIL_TAKEN'));
+
+      expect(await ctx.db.$count(units)).toBe(unitsBefore);
+      expect(await ctx.db.$count(businesses, eq(businesses.name, 'Rolled Back Shop'))).toBe(0);
+    });
+
+    it('starts the business with a 30 day expiry warning, and the database keeps it within 1 to 365', async () => {
+      const owner = await registerOwner(ctx.app);
+      const setWarning = (expiryWarningDays: number) =>
+        ctx.db.transaction((tx) =>
+          tx
+            .update(businesses)
+            .set({ expiryWarningDays })
+            .where(eq(businesses.id, owner.business.id)),
+        );
+
+      const [stored] = await ctx.db
+        .select({ expiryWarningDays: businesses.expiryWarningDays })
+        .from(businesses)
+        .where(eq(businesses.id, owner.business.id));
+      expect(stored).toEqual({ expiryWarningDays: 30 });
+
+      for (const days of [-1, 0, 366]) {
+        await expect(setWarning(days)).rejects.toSatisfy(
+          (error) => checkViolated(error) === 'businesses_expiry_warning_days_range',
+        );
+      }
+      for (const days of [1, 365]) {
+        await setWarning(days);
+      }
     });
 
     it.each([

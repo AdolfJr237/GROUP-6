@@ -1,6 +1,6 @@
 # Core API Delivery Plan
 
-Status: approved by the founder on 2026-12-24. D8 is confirmed before Task 5.
+Status: approved by the founder on 2026-12-24. D8 was confirmed on 2026-12-30.
 Branch: `feature-api`
 Builder: nest-builder, unless a task names another owner
 Reviewer: sentinel
@@ -32,7 +32,7 @@ Rules come from `apps/api/AGENTS.md` and `~/.claude/standards/engineering-playbo
 | D5 | The ORM is Drizzle (`drizzle-orm`, `@nestjs/drizzle`, `drizzle-kit`) on the existing `pg` pool. `drizzle-kit` generates SQL migrations, and an explicit command applies them. |
 | D6 | Zod validates every request through `StandardSchemaValidationPipe`, and `@nestjs/swagger` reads the same Zod schemas. |
 | D7 | Swagger UI is served at `/api/docs` and the JSON at `/api/docs-json`. Both are on by default in development and off in production unless `SWAGGER_ENABLED=true`. A markdown API guide follows in Task 16. |
-| D8 | Each business defines its own units of measure (piece, carton, kg, litre and so on), and quantities are whole numbers in the product's unit. **Confirm before Task 5.** |
+| D8 | Each business defines its own units of measure (piece, carton, kg, litre and so on), and quantities are whole numbers in the product's unit. Confirmed on 2026-12-30. |
 | D9 | Purchase orders are in scope. They tell the restocking engine what stock is on the way, and they become the target of approved recommendations. |
 | D10 | Notifications start as in app rules that NestJS evaluates: low stock, out of stock, expiring soon and expired. Email comes later. |
 
@@ -75,7 +75,9 @@ Task 2 sets these up, and every later task follows them.
 
 | Action | Owner | Manager | Staff |
 |---|---|---|---|
-| Users, business settings, budget and restocking policies | ✓ | | |
+| Users, budget and restocking policies | ✓ | | |
+| Edit business settings | ✓ | | |
+| View business settings | ✓ | ✓ | ✓ |
 | Products, categories, units, suppliers | ✓ | ✓ | view |
 | Stock adjustments, purchase orders | ✓ | ✓ | |
 | Approve restocking recommendations (later phase) | ✓ | ✓ | |
@@ -193,16 +195,18 @@ Task 2 sets these up, and every later task follows them.
 
 ### Task 5. Business settings and units of measure
 
-**Goal:** settings for each business and its own units. Confirm D8 first.
+**Goal:** settings for each business and its own units. D8 was confirmed on 2026-12-30.
 
 **Deliverables:**
-* `GET /business` and `PATCH /business` (Owner) for name, timezone and expiry warning days. The currency is fixed at sign up.
-* Units of measure: `GET /units`, `POST /units`, `PATCH /units/:id`, `POST /units/:id/deactivate` and `POST /units/:id/activate`.
-* A small default set of units created at sign up.
+* `GET /business` (every role) and `PATCH /business` (Owner) for name, timezone and expiry warning days, 30 by default and 1 to 365. The currency is fixed at sign up.
+* Units of measure: `GET /units`, `GET /units/:id`, `POST /units`, `PATCH /units/:id`, `POST /units/:id/deactivate` and `POST /units/:id/activate`. Every role reads them, and the Owner and Managers change them.
+* Seven default units created at sign up, in the same transaction as the business: Piece, Pack, Carton, Kilogram, Gram, Litre and Millilitre. Businesses that already exist get none; there is no backfill.
+* `E_NAME_TAKEN` (409), a shared code for a name already used in the business, which categories reuse in Task 7.
 
 **Done when:**
-* Unit names are unique within a business.
-* A unit that products use cannot be deactivated.
+* Unit names are unique within a business, ignoring case, and a deactivated unit keeps its name. Names are tidied first, so spacing and how an accent is encoded don't make two names different. A clash answers 409 `E_NAME_TAKEN`.
+* The units and users lists sort by name ignoring case.
+* Every role can read `GET /business`, and only the Owner can change it.
 * The usual isolation tests pass.
 
 ### Task 6. Suppliers
@@ -220,15 +224,22 @@ Task 2 sets these up, and every later task follows them.
 **Goal:** add, view, update and deactivate products.
 
 **Deliverables:**
-* Categories: list, create, update, deactivate. Names are unique within a business.
+* Categories: list, create, update, deactivate. Names are unique within a business, ignoring case, and are tidied with `uniqueName()` before they are stored and compared, as unit names are. A clash answers 409 `E_NAME_TAKEN`, as units do.
 * Products:
   * Fields: SKU (unique within a business), name, description, category, unit, selling price, cost price, preferred supplier, lead time days (overrides the supplier's), tracks expiry, shelf life days, reorder level and active flag.
   * The list filters by search (name or SKU), category, supplier, active and low stock.
   * Each product shows `onHand`, summed in SQL.
   * Products can be deactivated and activated.
+* Carried over from the Task 5 review:
+  * `uniqueName()` also collapses U+0085, which JavaScript's `\s` misses, so a name made only of it is refused as blank.
+  * The units Swagger notes on names describe the whole rule: any whitespace collapsed, and accents stored composed (NFC).
+  * Unit search is tidied the same way as names, so a pasted double space or a decomposed accent still matches.
+  * Lead time days and shelf life days use one shared whole number range helper, moved out of `expiryWarningDays()` in `src/business`.
+  * The users list test title stops claiming it proves the order by id.
 
 **Done when:**
 * A duplicate SKU answers 409.
+* A unit that products use cannot be deactivated (409), checked in the same transaction as the deactivate.
 * An inactive product cannot be sold or ordered. Tasks 10 and 11 enforce this, and their tests prove it.
 
 ### Task 8. Batches and receiving stock (FR-03, FR-05)
@@ -368,9 +379,10 @@ Task 2 sets these up, and every later task follows them.
   * a read only database role for the service
   * recommendations stored by NestJS, with approval creating a draft purchase order
 * **AI assistant:** read only tools backed by these endpoints (FR-13, NFR-12).
-* **Security:** step up authentication for sensitive Owner actions. The API asks for the caller's current password before it creates, promotes or activates an Owner, deactivates or demotes an Owner, or resets a password, so a stolen Owner access token alone cannot add an Owner or remove one.
+* **Security:** step up authentication for sensitive Owner actions. The API asks for the caller's current password before it creates, promotes or activates an Owner, deactivates or demotes an Owner, or resets a password, so a stolen Owner access token alone cannot add an Owner or remove one. Two smaller items from the Task 5 review: a cap on how many units, and later categories, one business can create, and a decision on names made only of invisible characters such as U+200B, which are accepted today.
 * **Before production (owner: bastion):** drizzle-orm 0.45.4 sends `BEGIN` outside the try/finally that releases a node-postgres connection (`node-postgres/session.js`), so a transaction whose `BEGIN` itself fails never returns its connection to the pool. Choose a guarded wrapper or an upgrade that fixes it; an upgrade needs the founder's approval.
 * **Further features:**
   * email notifications through the existing SMTP setup
   * sale voids and returns
   * CSV import of products and sales history
+  * any CSV export escapes cells that start with `=`, `+`, `-` or `@`, so a spreadsheet does not run them as formulas

@@ -10,6 +10,7 @@ export const ERROR_CODES = [
   'E_NOT_FOUND',
   'E_CONFLICT',
   'E_EMAIL_TAKEN',
+  'E_NAME_TAKEN',
   'E_LAST_OWNER',
   'E_RATE_LIMITED',
   'E_INTERNAL',
@@ -28,6 +29,7 @@ export const ERROR_STATUS: Record<ErrorCode, HttpStatus> = {
   E_NOT_FOUND: HttpStatus.NOT_FOUND,
   E_CONFLICT: HttpStatus.CONFLICT,
   E_EMAIL_TAKEN: HttpStatus.CONFLICT,
+  E_NAME_TAKEN: HttpStatus.CONFLICT,
   E_LAST_OWNER: HttpStatus.CONFLICT,
   E_RATE_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
   E_INTERNAL: HttpStatus.INTERNAL_SERVER_ERROR,
@@ -44,6 +46,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   E_NOT_FOUND: 'The resource was not found.',
   E_CONFLICT: 'The request conflicts with the current data.',
   E_EMAIL_TAKEN: 'An account with this email already exists.',
+  E_NAME_TAKEN: 'This name is already in use.',
   E_LAST_OWNER: 'The business must keep at least one active Owner.',
   E_RATE_LIMITED: 'Too many requests. Try again later.',
   E_INTERNAL: 'An unexpected error occurred.',
@@ -66,6 +69,8 @@ export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
   E_CONFLICT: 'The request conflicts with stored data, such as a duplicate value.',
   E_EMAIL_TAKEN:
     'Another account already uses this email. Emails are unique across every business.',
+  E_NAME_TAKEN:
+    'Another record of the same kind in your business already has this name, ignoring case. A deactivated record keeps its name, so activate it instead.',
   E_LAST_OWNER:
     'The change would leave the business with no active Owner. Make another user an active Owner first.',
   E_RATE_LIMITED: 'The caller sent too many requests in a short time.',

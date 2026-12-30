@@ -227,7 +227,7 @@ describe('The last Owner rule under concurrency (e2e)', () => {
         activated = true;
       });
       await until(
-        'activate has committed, or waits on the first deactivate',
+        'activate has finished, or waits on the first deactivate',
         async () => activated || (await blockedBy(firstPid)) > 0,
       );
       const second = settle(deactivate(secondDb, owners.businessId, target));

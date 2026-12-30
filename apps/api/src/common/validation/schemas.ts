@@ -58,6 +58,17 @@ export function requiredText(maxLength = 255) {
     .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
 }
 
+// Two names that look the same must compare the same, so composed characters and spacing are tidied first.
+export function uniqueName(maxLength = 255) {
+  return z
+    .string({ error: requiredOr('Must be text') })
+    .normalize('NFC')
+    .overwrite((value) => value.replace(/\s+/g, ' ').trim())
+    .min(1, 'Must not be blank')
+    .max(maxLength, `Must be at most ${maxLength} characters`)
+    .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
+}
+
 // Query values are strings and z.coerce.number() turns "" into 0, so blanks fail first.
 export function queryInt({ min = 0, max = MAX_INT4 } = {}) {
   const tooBig = `Must be at most ${max}`;

@@ -6,7 +6,8 @@ import { AppException } from '../common/errors/index.js';
 import { nonNegativeInt, uuid } from '../common/validation/index.js';
 import { isUniqueViolation } from '../database/database-errors.js';
 import type { Database } from '../database/database.types.js';
-import { businesses, users } from '../database/schema/index.js';
+import { businesses, units, users } from '../database/schema/index.js';
+import { DEFAULT_UNITS } from '../units/default-units.js';
 import type {
   AccessToken,
   AuthBusiness,
@@ -211,6 +212,9 @@ export class AuthService {
         if (!business) {
           throw new Error('Inserting the business returned no row');
         }
+        await tx
+          .insert(units)
+          .values(DEFAULT_UNITS.map((unit) => ({ ...unit, businessId: business.id })));
         const [owner] = await tx
           .insert(users)
           .values({
