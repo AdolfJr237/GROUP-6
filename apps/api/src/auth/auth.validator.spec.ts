@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import {
   accountEmail,
+  changePasswordBody,
   currencyCode,
   CURRENT_TIME_ZONE_NAMES,
   loginBody,
@@ -104,6 +105,75 @@ describe('loginBody', () => {
     expect(messages(loginBody, { email: 'ada@example.com', password: 'x'.repeat(129) })).toEqual([
       'Must be at most 128 characters',
     ]);
+  });
+});
+
+describe('changePasswordBody', () => {
+  const CURRENT = 'correct horse battery staple';
+  const NEW = 'a whole new passphrase';
+
+  function issues(value: unknown): Array<[string, string]> {
+    const result = changePasswordBody.safeParse(value);
+    return result.success
+      ? []
+      : result.error.issues.map((issue) => [issue.path.join('.'), issue.message]);
+  }
+
+  it('keeps both passwords exactly as typed, and takes a short current one', () => {
+    expect(
+      changePasswordBody.parse({ currentPassword: ' short ', newPassword: ` ${NEW} ` }),
+    ).toEqual({ currentPassword: ' short ', newPassword: ` ${NEW} ` });
+  });
+
+  it.each<[string, Record<string, unknown>, Array<[string, string]>]>([
+    [
+      'missing fields',
+      {},
+      [
+        ['currentPassword', 'Required'],
+        ['newPassword', 'Required'],
+      ],
+    ],
+    [
+      'a blank current password',
+      { currentPassword: '', newPassword: NEW },
+      [['currentPassword', 'Must not be blank']],
+    ],
+    [
+      'a current password over the cap',
+      { currentPassword: 'x'.repeat(129), newPassword: NEW },
+      [['currentPassword', 'Must be at most 128 characters']],
+    ],
+    [
+      'a new password too short',
+      { currentPassword: CURRENT, newPassword: 'short' },
+      [['newPassword', 'Must be at least 12 characters']],
+    ],
+    [
+      'the same password twice',
+      { currentPassword: CURRENT, newPassword: CURRENT },
+      [['newPassword', 'Must differ from the current password']],
+    ],
+    [
+      'passwords that NFKC makes the same',
+      { currentPassword: CURRENT, newPassword: 'correct horse bａttery staple' },
+      [['newPassword', 'Must differ from the current password']],
+    ],
+  ])('refuses %s', (_case, value, expected) => {
+    expect(issues(value)).toEqual(expected);
+  });
+
+  it('checks that the passwords differ only once both are otherwise valid', () => {
+    expect(issues({ currentPassword: 'x'.repeat(11), newPassword: 'x'.repeat(11) })).toEqual([
+      ['newPassword', 'Must be at least 12 characters'],
+    ]);
+  });
+
+  it('refuses an unknown field', () => {
+    expect(
+      changePasswordBody.safeParse({ currentPassword: CURRENT, newPassword: NEW, userId: 'x' })
+        .success,
+    ).toBe(false);
   });
 });
 

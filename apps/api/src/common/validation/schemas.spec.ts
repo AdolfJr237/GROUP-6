@@ -1,10 +1,11 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
   dateOnly,
   MAX_INT4,
   MAX_PAGE,
   nonNegativeInt,
   paginationQuery,
+  queryBoolean,
   queryInt,
   requiredText,
   uuid,
@@ -21,8 +22,27 @@ describe('uuid', () => {
     '0190F1A2-7B3C-7D4E-BF50-123456789ABC',
     'c9bf9e57-1685-4c89-bafb-ff5af830be8a',
   ])('accepts %s', (value) => {
-    expect(uuid().parse(value)).toBe(value);
+    expect(uuid().parse(value)).toBe(value.toLowerCase());
   });
+
+  it('turns a mixed case id into lowercase', () => {
+    expect(uuid().parse('0190F1a2-7B3c-7D4e-bF50-123456789aBC')).toBe(
+      '0190f1a2-7b3c-7d4e-bf50-123456789abc',
+    );
+  });
+
+  // Swagger documents a parameter from the input form, so both forms must keep the format.
+  it.each(['input', 'output'] as const)(
+    'keeps the uuid format and the strict pattern in its %s JSON Schema',
+    (io) => {
+      expect(z.toJSONSchema(uuid(), { io })).toMatchObject({
+        type: 'string',
+        format: 'uuid',
+        pattern:
+          '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$',
+      });
+    },
+  );
 
   it.each([
     ['a version 0 digit', '0190f1a2-7b3c-0d4e-8f50-123456789abc'],
@@ -175,6 +195,31 @@ describe('queryInt', () => {
 
   it('rejects a repeated parameter', () => {
     expect(messages(schema, ['1', '2'])).toEqual(['Must be a single value']);
+  });
+});
+
+describe('queryBoolean', () => {
+  it.each([
+    ['true', true],
+    ['false', false],
+  ])('turns %j into %s', (value, expected) => {
+    expect(queryBoolean().parse(value)).toBe(expected);
+  });
+
+  it('rejects a blank value instead of turning it into false', () => {
+    expect(messages(queryBoolean(), '')).toEqual(['Must not be blank']);
+  });
+
+  it.each(['1', '0', 'yes', 'no', 'TRUE', 'False', ' true', 'true ', 'on'])(
+    'rejects %j',
+    (value) => {
+      expect(messages(queryBoolean(), value)).toEqual(['Must be true or false']);
+    },
+  );
+
+  it('rejects a repeated parameter and reports a missing one as required', () => {
+    expect(messages(queryBoolean(), ['true', 'false'])).toEqual(['Must be a single value']);
+    expect(messages(queryBoolean(), undefined)).toEqual(['Required']);
   });
 });
 

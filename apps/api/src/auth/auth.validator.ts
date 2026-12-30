@@ -144,18 +144,43 @@ export const registerBody = z
     },
   });
 
+// Only blank and over long values are refused, so passwords set under older rules still work.
+export function currentPassword() {
+  return z
+    .string({ error: requiredOr('Must be text') })
+    .min(1, 'Must not be blank')
+    .max(MAX_PASSWORD_LENGTH, TOO_LONG_PASSWORD);
+}
+
 export const loginBody = z
   .strictObject({
     email: accountEmail(),
-    password: z
-      .string({ error: requiredOr('Must be text') })
-      .min(1, 'Must not be blank')
-      .max(MAX_PASSWORD_LENGTH, TOO_LONG_PASSWORD),
+    password: currentPassword(),
   })
   .meta({
     id: 'LoginBody',
     example: { email: 'ada@example.com', password: 'correct horse battery staple' },
   });
 
+export const changePasswordBody = z
+  .strictObject({
+    currentPassword: currentPassword(),
+    newPassword: newPassword(),
+  })
+  // The hasher applies NFKC first, so two passwords equal after it are the same password.
+  .refine((body) => body.newPassword.normalize('NFKC') !== body.currentPassword.normalize('NFKC'), {
+    path: ['newPassword'],
+    message: 'Must differ from the current password',
+    when: (payload) => payload.issues.length === 0,
+  })
+  .meta({
+    id: 'ChangePasswordBody',
+    example: {
+      currentPassword: 'correct horse battery staple',
+      newPassword: 'a whole new passphrase',
+    },
+  });
+
 export type RegisterBody = z.output<typeof registerBody>;
 export type LoginBody = z.output<typeof loginBody>;
+export type ChangePasswordBody = z.output<typeof changePasswordBody>;

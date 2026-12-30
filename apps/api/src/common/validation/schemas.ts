@@ -16,10 +16,12 @@ export const requiredOr =
   (issue: { input?: unknown }): string =>
     issue.input === undefined ? 'Required' : message;
 
+// Lowercased because Postgres matches a uuid in any case but JavaScript compares the strings.
 export function uuid() {
   return z
     .string({ error: requiredOr('Must be a UUID') })
     .regex(STRICT_UUID, 'Must be a UUID')
+    .toLowerCase()
     .meta({ format: 'uuid' });
 }
 
@@ -67,6 +69,19 @@ export function queryInt({ min = 0, max = MAX_INT4 } = {}) {
     .transform(Number)
     .pipe(z.number().min(min, `Must be at least ${min}`).max(max, tooBig))
     .meta({ type: 'integer', minimum: min, maximum: max });
+}
+
+// Only the exact words, because z.coerce.boolean() turns "false" into true.
+export function queryBoolean() {
+  return z
+    .string({ error: requiredOr('Must be a single value') })
+    .refine((value) => value !== '', { message: 'Must not be blank', abort: true })
+    .refine((value) => value === 'true' || value === 'false', {
+      message: 'Must be true or false',
+      abort: true,
+    })
+    .transform((value) => value === 'true')
+    .meta({ type: 'boolean' });
 }
 
 export const paginationQuery = z.strictObject({

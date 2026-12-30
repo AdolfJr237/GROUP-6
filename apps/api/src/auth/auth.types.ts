@@ -12,6 +12,11 @@ export interface Principal {
   role: UserRole;
 }
 
+export interface TokenClaims {
+  businessId: string;
+  credentialsVersion: number;
+}
+
 declare module '@nestjs/authentication' {
   interface AuthenticationTypes {
     user: Principal;
@@ -24,6 +29,10 @@ export const authUserResponse = z
     email: z.email().meta({ description: 'Sign in email, trimmed and lowercased.' }),
     fullName: z.string().meta({ description: 'The name shown in the app.' }),
     role: z.enum(USER_ROLES).meta({ description: 'What the user may do in their business.' }),
+    passwordChangeRequired: z.boolean().meta({
+      description:
+        'True after the Owner creates the account or resets its password, until the user changes it. The web app sends the user to change it; the API does not block other routes.',
+    }),
   })
   .meta({ id: 'AuthUser' });
 

@@ -29,6 +29,20 @@
       "when": 1798545998797,
       "tag": "0003_add_users_email_normalized_check",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798569669370,
+      "tag": "0004_add_users_password_change_required",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798577325690,
+      "tag": "0005_add_users_credentials_version",
+      "breakpoints": true
     }
   ]
 }

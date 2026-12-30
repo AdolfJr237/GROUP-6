@@ -128,6 +128,7 @@ Migrations never run on their own when a container or the app starts. Running th
 * Both `pnpm test:e2e` at the root and `pnpm --filter @inventory/api test:e2e` take `DATABASE_URL` from the environment when it is set, and otherwise from `apps/api/.env`. They swap the database name for `<name>_test`, which is `inventory_test` by default, on the same server.
 * Before the tests start, it creates `inventory_test` if it is missing and applies every migration to it.
 * Each test runs inside a transaction that is rolled back afterwards, so nothing a test writes is kept. Code that calls `db.transaction()` still works inside a test, because the nested transaction becomes a savepoint.
+* The concurrency tests are the exception. They need real parallel transactions, so they commit on their own connection pool and delete their rows before and after the file (see `apps/api/AGENTS.md`).
 
 ## Health endpoints
 

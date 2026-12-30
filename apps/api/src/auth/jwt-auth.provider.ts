@@ -15,7 +15,11 @@ export class JwtAuth extends JwtBearerProvider<Principal> {
     registry.registerProvider(this);
   }
 
-  protected validate({ sub, businessId }: JwtClaims): Promise<Principal | null> {
-    return this.auth.findPrincipal(sub, businessId);
+  protected validate({
+    sub,
+    businessId,
+    credentialsVersion,
+  }: JwtClaims): Promise<Principal | null> {
+    return this.auth.findPrincipal(sub, businessId, credentialsVersion);
   }
 }

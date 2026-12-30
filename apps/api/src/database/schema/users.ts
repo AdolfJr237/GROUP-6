@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, pgEnum, pgTable, text, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, pgEnum, pgTable, text, uuid } from 'drizzle-orm/pg-core';
 import { businesses } from './businesses.js';
 import { primaryId, timestamps } from './columns.js';
 
@@ -19,6 +19,8 @@ export const users = pgTable(
     passwordHash: text().notNull(),
     role: userRole().notNull(),
     isActive: boolean().notNull().default(true),
+    passwordChangeRequired: boolean().notNull().default(false),
+    credentialsVersion: integer().notNull().default(0),
     ...timestamps,
   },
   (table) => [

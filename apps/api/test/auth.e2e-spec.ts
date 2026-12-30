@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { PasswordHasher } from '@nestjs/authentication';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import {
+  ERROR_DESCRIPTIONS,
   ERROR_MESSAGES,
   ERROR_STATUS,
   type ErrorCode,
@@ -29,6 +30,11 @@ const UNKNOWN_ID = '0190f1a2-7b3c-7d4e-8f50-123456789abc';
 function errorBody(code: ErrorCode, details: ErrorDetail[] = []) {
   return { statusCode: ERROR_STATUS[code], code, message: ERROR_MESSAGES[code], details };
 }
+
+interface DocumentedOperation {
+  responses: Record<string, { description: string } | undefined>;
+}
+type DocumentedPaths = Record<string, Record<string, DocumentedOperation | undefined> | undefined>;
 
 const UNAUTHENTICATED = errorBody('E_UNAUTHENTICATED');
 const FORBIDDEN = errorBody('E_FORBIDDEN');
@@ -103,6 +109,7 @@ describe('Auth (e2e)', () => {
           email: 'ada.obi@example.com',
           fullName: 'Ada Obi',
           role: 'owner',
+          passwordChangeRequired: false,
         },
         business: {
           id: expect.any(String),
@@ -135,7 +142,11 @@ describe('Auth (e2e)', () => {
         .where(eq(refreshTokens.userId, res.body.user.id));
       expect(stored).toHaveLength(1);
       expect(stored[0]?.id).toBe(hashOf(refreshToken));
-      expect(stored[0]?.claims).toEqual({ businessId: res.body.business.id });
+      expect(stored[0]?.claims).toEqual({
+        businessId: res.body.business.id,
+        credentialsVersion: 0,
+      });
+      expect(user?.credentialsVersion).toBe(0);
     });
 
     it('sets __Host-refresh_token httpOnly, Secure, SameSite=Lax on Path=/ with no Domain, even outside production', async () => {
@@ -480,6 +491,22 @@ describe('Auth (e2e)', () => {
       expect(res.body).toEqual(UNAUTHENTICATED);
     });
 
+    it('answers 401 to a refresh cookie issued before tokens carried a credentials version', async () => {
+      const owner = await registerOwner(ctx.app);
+      await ctx.db
+        .update(refreshTokens)
+        .set({ claims: { businessId: owner.business.id } })
+        .where(eq(refreshTokens.userId, owner.user.id));
+
+      const res = await refresh(owner.refreshCookie).expect(401);
+      expect(res.body).toEqual(UNAUTHENTICATED);
+      const [token] = await ctx.db
+        .select({ usedAt: refreshTokens.usedAt })
+        .from(refreshTokens)
+        .where(eq(refreshTokens.id, hashOf(tokenOf(owner.refreshCookie))));
+      expect(token).toEqual({ usedAt: null });
+    });
+
     it('answers 204 to a second logout with the same cookie', async () => {
       const owner = await registerOwner(ctx.app);
       await logout(owner.refreshCookie).expect(204);
@@ -569,6 +596,24 @@ describe('Auth (e2e)', () => {
       expect(row?.passwordHash).toBe(changed);
     });
 
+    it('signs in but refuses the session when a reset lands while the password is verified', async () => {
+      const owner = await registerOwner(ctx.app);
+      const realVerify = hasher.verify.bind(hasher);
+      vi.spyOn(hasher, 'verify').mockImplementationOnce(async (password, hash) => {
+        await ctx.db
+          .update(users)
+          .set({ credentialsVersion: sql`${users.credentialsVersion} + 1` })
+          .where(eq(users.id, owner.user.id));
+        return realVerify(password, hash);
+      });
+
+      const session = await login(ctx.app, owner.email);
+
+      expect((await me(session.accessToken).expect(401)).body).toEqual(UNAUTHENTICATED);
+      expect((await refresh(session.refreshCookie).expect(401)).body).toEqual(UNAUTHENTICATED);
+      await me((await login(ctx.app, owner.email)).accessToken).expect(200);
+    });
+
     it('refuses a deactivated user, and their access token and refresh cookie stop working', async () => {
       const owner = await registerOwner(ctx.app);
       await me(owner.accessToken).expect(200);
@@ -619,7 +664,10 @@ describe('Auth (e2e)', () => {
   describe('GET /api/auth/me', () => {
     it('answers 401 to every token it did not issue or that no longer holds', async () => {
       const owner = await registerOwner(ctx.app);
-      const claims = { sub: owner.user.id, businessId: owner.business.id };
+      await ctx.db.update(users).set({ credentialsVersion: 2 }).where(eq(users.id, owner.user.id));
+      const claims = { sub: owner.user.id, businessId: owner.business.id, credentialsVersion: 2 };
+      const withVersion = (credentialsVersion: unknown) =>
+        bearer(signAccessToken({ ...claims, credentialsVersion }));
       const [header, payload, signature] = owner.accessToken.split('.');
       const forged = Buffer.from(
         JSON.stringify({
@@ -644,8 +692,23 @@ describe('Auth (e2e)', () => {
           'a token naming a business that does not exist',
           bearer(signAccessToken({ ...claims, businessId: UNKNOWN_ID })),
         ],
-        ['a token without a business', bearer(signAccessToken({ sub: owner.user.id }))],
+        [
+          'a token without a business',
+          bearer(signAccessToken({ sub: owner.user.id, credentialsVersion: 2 })),
+        ],
         ['a token whose subject is not a UUID', bearer(signAccessToken({ ...claims, sub: 'x' }))],
+        [
+          'a token without a credentials version',
+          bearer(signAccessToken({ sub: owner.user.id, businessId: owner.business.id })),
+        ],
+        ['a credentials version that is text', withVersion('2')],
+        ['a credentials version that is null', withVersion(null)],
+        ['a negative credentials version', withVersion(-1)],
+        ['a credentials version that is not whole', withVersion(2.5)],
+        ['a credentials version past the integer column', withVersion(2_147_483_648)],
+        ['an older credentials version', withVersion(1)],
+        ['a newer credentials version', withVersion(3)],
+        ['the token issued at sign up, before the version moved on', bearer(owner.accessToken)],
       ];
       for (const [label, authorization] of cases) {
         const req = http().get('/api/auth/me');
@@ -681,7 +744,11 @@ describe('Auth (e2e)', () => {
         [first, second],
         [second, first],
       ] as const) {
-        const crossed = signAccessToken({ sub: user.user.id, businessId: business.business.id });
+        const crossed = signAccessToken({
+          sub: user.user.id,
+          businessId: business.business.id,
+          credentialsVersion: 0,
+        });
         const res = await me(crossed).expect(401);
         expect(res.body).toEqual(UNAUTHENTICATED);
       }
@@ -693,6 +760,23 @@ describe('Auth (e2e)', () => {
 
       const res = await me(owner.accessToken).expect(200);
       expect(res.body.user.role).toBe('staff');
+    });
+  });
+
+  describe('the documented 401', () => {
+    it('describes the cookie on refresh and the bearer token on me, and documents none on logout', async () => {
+      const res = await http().get('/api/docs-json').expect(200);
+      const { paths } = res.body as { paths: DocumentedPaths };
+      const unauthorized = (path: string, method: string) =>
+        paths[path]?.[method]?.responses['401'];
+
+      expect(unauthorized('/api/auth/refresh', 'post')?.description).toBe(
+        'The __Host-refresh_token cookie is missing, sent twice, invalid, expired, revoked or already used, or its user was deactivated or had their password changed or reset after it was issued.',
+      );
+      expect(unauthorized('/api/auth/me', 'get')?.description).toBe(
+        ERROR_DESCRIPTIONS.E_UNAUTHENTICATED,
+      );
+      expect(unauthorized('/api/auth/logout', 'post')).toBeUndefined();
     });
   });
 

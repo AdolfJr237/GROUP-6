@@ -82,3 +82,38 @@ Record significant technical decisions here, including context, options consider
 * Refresh tokens live in one `refresh_tokens` table that follows the package's reference store, with no separate family table. Its `user_id` is text with no foreign key, so the package's store contract tests run against it unchanged. The contract's concurrent cases are deferred to Task 4: they need several connections writing at once, and the e2e harness runs every test on one connection inside a transaction it rolls back.
 
 **Consequences.** Clients keep the access token in memory and call `POST /api/auth/refresh` when it expires; a refresh token used twice revokes its whole family. `JWT_SECRET` is required everywhere and the API will not start without it. A refresh token used twice is logged as a warning with the user id and the family id, never the token. Deactivating a user or resetting a password (Task 4) must call `TokenService.revokeAll(userId)` after the transaction commits, never inside its callback, and a reset fails loudly if the revoke fails.
+
+## 2026-12-29 Roles guard, password change and repeatable deactivate
+
+**Context.** FR-14 adds the three roles and lets the Owner manage staff accounts. Nest has a first party `@nestjs/authorization`, an Owner sets a temporary password for new and reset accounts, and the web app needs to know when to ask for a new one.
+
+**Decision.** Approved by the founder with the task on 2026-12-29.
+* Roles are checked by a small hand written `@Roles()` decorator and `RolesGuard`, with no new dependency. Three fixed roles and a role read from the user's row on every request need nothing more than that, so `@nestjs/authorization` is not added. A route without `@Roles` lets every signed in role through.
+* `POST /api/auth/change-password` takes the current and the new password. It ends every sign in of the user and starts a fresh one, so a password someone else knew stops working everywhere at once. It is limited like login, to 5 a minute per IP, because it checks a password.
+* A `passwordChangeRequired` flag is set when the Owner creates a user or resets a password, and cleared when the user changes it. Register, login and `me` return it. The API does not block other routes while it is set; the web app sends the user to its change password screen. This keeps the API simple and leaves the flow to the client.
+* Deactivate and activate can be repeated: calling either on a user already in that state answers 200 with the user. A client that lost the first answer can simply retry.
+* Deactivate always runs the last Owner check first, even when the user is already inactive, so the target is locked with the Owner rows in id order, in one statement.
+* A repeated deactivate calls `revokeAll` again. When the revoke failed after the first call committed, a retry still finishes the sign out.
+
+**Consequences.** A password change, a reset and a deactivation end the user's refresh cookies and access tokens at once (see the credentials version below). If a later feature needs finer permissions than three roles, it can move to `@nestjs/authorization` then.
+
+## 2026-12-29 Credentials version, no self reset and the Owner lock
+
+**Context.** The Task 4 review found three things. An access token kept working for up to 15 minutes (`ACCESS_TOKEN_TTL`) after its user's password was changed or reset. An Owner could reset their own password through the users routes. And the last Owner check locked rows with `FOR UPDATE`, which also blocks the foreign key checks of rows that point at users.
+
+**Decision.** Approved by the founder on 2026-12-29.
+* Every user has a `credentialsVersion`, starting at 0. Change password, reset and deactivate add one to it in the same UPDATE that makes the change. Tokens carry the version they were issued with, and the guard and refresh refuse any other, so a stolen or forgotten session ends the moment the credentials change, not 15 minutes later. Deactivate adds one too, so activating the user again does not bring their old tokens back. `revokeAll` stays as well; the version is a second line of defence. Tokens issued before this change carry no version, so dev sessions from before need to log in again.
+* An Owner cannot reset their own password through `POST /api/users/:id/reset-password`; it answers 422 on `id` and points to change password, which asks for the current one. A reset needs no current password, so without this a stolen Owner access token could set a password only the thief knows and lock the real Owner out in one step. It does not close every path: the same token can still create a second Owner with a password the thief knows, sign in as them and deactivate the first. Step up authentication, recorded below as a follow up, is what would close that.
+* The last Owner check takes its locks in one `SELECT ... FOR NO KEY UPDATE`, ordered by id, over the business's active Owners and the target row, before any write to the user's row. Writers that go through it still wait in line and take their locks in the same order. Before, the target row was locked on its own and outside id order, so a deactivate repeated during an activate could deadlock and answer 500; `test/last-owner-race.e2e-spec.ts` now covers that case. `FOR NO KEY UPDATE` was chosen over `FOR UPDATE` because it does not block the foreign key checks on rows that reference users, such as sales recorded while an Owner changes a role.
+
+**Consequences.** The guard's one query per request also compares the version, so this costs no extra round trip. Every future write that changes or ends a user's credentials must add one to the version too.
+
+## 2026-12-29 Lowercase ids, and step up authentication later
+
+**Context.** The second Task 4 review found that `uuid()` passed an id through in whatever case it was sent. Postgres matches a uuid in any case, but the checks in JavaScript compare ids with `===`, so an Owner who sent their own id in capitals got past the self reset refusal and the last Owner rule. `revokeAll` also matched no refresh tokens for such an id, because `refresh_tokens.user_id` is text. The review also showed that a stolen Owner access token can lock the real Owner out without any reset, by creating a second Owner and deactivating the first.
+
+**Decision.** Approved by the founder on 2026-12-29.
+* `uuid()` lowercases every id it accepts. Fixing it in the one shared schema covers every route at once, and code can keep comparing ids as strings.
+* Step up authentication is a deliberate follow up for a later security task, not part of Task 4. That task will ask for the caller's current password before creating, promoting or activating an Owner, deactivating or demoting an Owner, and resetting a password. Activating is on the list because a thief could otherwise bring back a deactivated Owner whose password they know. It is listed under Later phases in `docs/plans/core-api.md`.
+
+**Consequences.** Until step up authentication lands, anyone holding an Owner's access token can do on those routes everything the Owner's password allows.

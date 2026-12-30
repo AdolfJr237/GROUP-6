@@ -22,9 +22,15 @@ export interface ErrorExample {
   code: ErrorCode;
   message?: string;
   details?: ErrorDetail[];
+  description?: string;
 }
 
 export type DocumentedError = ErrorCode | ErrorExample;
+
+interface DocumentedExample {
+  example: ErrorResponse;
+  description: string | undefined;
+}
 
 const EXAMPLE_DETAILS: Partial<Record<ErrorCode, ErrorDetail[]>> = {
   E_VALIDATION: [{ field: 'limit', message: `Must be at most ${MAX_LIMIT}` }],
@@ -56,16 +62,42 @@ export function errorExample(error: DocumentedError): ErrorResponse {
   };
 }
 
-// Codes that share a status are documented as one response with an example per code.
+// Swagger UI lists examples by summary, so two of one status differ by their first detail.
+function labelOf({ code, message, details }: ErrorResponse): { name: string; summary: string } {
+  const [first] = details;
+  if (!first) return { name: code, summary: message };
+  if (!first.field) return { name: code, summary: first.message };
+  return { name: `${code}_${first.field}`, summary: `${first.field}: ${first.message}` };
+}
+
+// A code's given description replaces its default, so the two never contradict each other.
+function descriptionOf(documented: DocumentedExample[]): string {
+  const byCode = new Map<ErrorCode, Set<string>>();
+  for (const { example, description } of documented) {
+    const given = byCode.get(example.code) ?? new Set<string>();
+    if (description) given.add(description);
+    byCode.set(example.code, given);
+  }
+  return [...byCode]
+    .map(([code, given]) => (given.size > 0 ? [...given].join(' ') : ERROR_DESCRIPTIONS[code]))
+    .join(' ');
+}
+
+// Codes that share a status are documented as one response with an example per documented error.
 export function errorResponses(...errors: DocumentedError[]): ApiResponseOptions[] {
-  const byStatus = new Map<number, ErrorResponse[]>();
+  const byStatus = new Map<number, DocumentedExample[]>();
   for (const error of errors) {
     const example = errorExample(error);
-    byStatus.set(example.statusCode, [...(byStatus.get(example.statusCode) ?? []), example]);
+    const description = typeof error === 'string' ? undefined : error.description;
+    byStatus.set(example.statusCode, [
+      ...(byStatus.get(example.statusCode) ?? []),
+      { example, description },
+    ]);
   }
-  return [...byStatus].map(([status, examples]) => {
+  return [...byStatus].map(([status, documented]) => {
+    const examples = documented.map(({ example }) => example);
     const codes = new Set(examples.map(({ code }) => code));
-    const description = [...codes].map((code) => ERROR_DESCRIPTIONS[code]).join(' ');
+    const description = descriptionOf(documented);
     const [first] = examples;
     if (examples.length === 1 && first) {
       return {
@@ -76,12 +108,13 @@ export function errorResponses(...errors: DocumentedError[]): ApiResponseOptions
         ...headersFor(codes),
       };
     }
-    const seen = new Map<ErrorCode, number>();
+    const used = new Set<string>();
     const named = examples.map((example) => {
-      const count = (seen.get(example.code) ?? 0) + 1;
-      seen.set(example.code, count);
-      const name = count === 1 ? example.code : `${example.code}_${count}`;
-      return [name, { summary: example.message, value: example }];
+      const { name, summary } = labelOf(example);
+      let unique = name;
+      for (let count = 2; used.has(unique); count++) unique = `${name}_${count}`;
+      used.add(unique);
+      return [unique, { summary, value: example }];
     });
     return {
       status,

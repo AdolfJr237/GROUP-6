@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PasswordHasher, TokenService } from '@nestjs/authentication';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { AppException } from '../common/errors/index.js';
-import { uuid } from '../common/validation/index.js';
+import { nonNegativeInt, uuid } from '../common/validation/index.js';
 import { isUniqueViolation } from '../database/database-errors.js';
 import type { Database } from '../database/database.types.js';
 import { businesses, users } from '../database/schema/index.js';
@@ -12,20 +12,24 @@ import type {
   AuthBusiness,
   AuthSession,
   AuthUser,
+  ChangePasswordBody,
   Issued,
   LoginBody,
   Me,
   Principal,
   RegisterBody,
+  TokenClaims,
 } from './index.js';
 
 const USERS_EMAIL_UNIQUE = 'users_email_unique';
+const CURRENT_PASSWORD_INCORRECT = { field: 'currentPassword', message: 'Is incorrect' };
 
 const userColumns = {
   id: users.id,
   email: users.email,
   fullName: users.fullName,
   role: users.role,
+  passwordChangeRequired: users.passwordChangeRequired,
 };
 
 const businessColumns = {
@@ -38,9 +42,16 @@ const businessColumns = {
 interface Account {
   user: AuthUser;
   business: AuthBusiness;
+  credentialsVersion: number;
 }
 
-const isUuid = (value: unknown): value is string => uuid().safeParse(value).success;
+const uuidSchema = uuid();
+// Capped at the integer column's range, so a value past it answers 401 rather than a database error.
+const credentialsVersionSchema = nonNegativeInt();
+
+const isUuid = (value: unknown): value is string => uuidSchema.safeParse(value).success;
+const isCredentialsVersion = (value: unknown): value is number =>
+  credentialsVersionSchema.safeParse(value).success;
 
 @Injectable()
 export class AuthService {
@@ -64,6 +75,8 @@ export class AuthService {
         business: businessColumns,
         passwordHash: users.passwordHash,
         isActive: users.isActive,
+        // Read before the slow verify, so a reset that lands during it refuses this session.
+        credentialsVersion: users.credentialsVersion,
       })
       .from(users)
       .innerJoin(businesses, eq(businesses.id, users.businessId))
@@ -92,7 +105,7 @@ export class AuthService {
     }
     const issued = await this.tokens.refresh(refreshToken, {
       claims: async (claims, userId) => {
-        if (!(await this.findPrincipal(userId, claims.businessId))) {
+        if (!(await this.findPrincipal(userId, claims.businessId, claims.credentialsVersion))) {
           throw new AppException('E_UNAUTHENTICATED');
         }
         return claims;
@@ -122,14 +135,65 @@ export class AuthService {
     return found;
   }
 
-  async findPrincipal(userId: unknown, businessId: unknown): Promise<Principal | null> {
-    if (!isUuid(userId) || !isUuid(businessId)) {
+  async changePassword(
+    userId: string,
+    businessId: string,
+    payload: ChangePasswordBody,
+  ): Promise<Issued<AccessToken>> {
+    const [found] = await this.db
+      .select({ passwordHash: users.passwordHash })
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.businessId, businessId), eq(users.isActive, true)));
+    if (!found) {
+      throw new AppException('E_UNAUTHENTICATED');
+    }
+    if (!(await this.passwordHasher.verify(payload.currentPassword, found.passwordHash))) {
+      throw new AppException('E_VALIDATION', { details: [CURRENT_PASSWORD_INCORRECT] });
+    }
+    const passwordHash = await this.passwordHasher.hash(payload.newPassword);
+    // Matching the checked hash stops this from undoing an Owner's reset that landed meanwhile.
+    const [changed] = await this.db
+      .update(users)
+      .set({
+        passwordHash,
+        passwordChangeRequired: false,
+        credentialsVersion: sql`${users.credentialsVersion} + 1`,
+      })
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(users.businessId, businessId),
+          eq(users.isActive, true),
+          eq(users.passwordHash, found.passwordHash),
+        ),
+      )
+      .returning({ credentialsVersion: users.credentialsVersion });
+    if (!changed) {
+      throw new AppException('E_VALIDATION', { details: [CURRENT_PASSWORD_INCORRECT] });
+    }
+    await this.tokens.revokeAll(userId);
+    return this.issue(userId, { businessId, credentialsVersion: changed.credentialsVersion });
+  }
+
+  async findPrincipal(
+    userId: unknown,
+    businessId: unknown,
+    credentialsVersion: unknown,
+  ): Promise<Principal | null> {
+    if (!isUuid(userId) || !isUuid(businessId) || !isCredentialsVersion(credentialsVersion)) {
       return null;
     }
     const [found] = await this.db
       .select({ userId: users.id, businessId: users.businessId, role: users.role })
       .from(users)
-      .where(and(eq(users.id, userId), eq(users.businessId, businessId), eq(users.isActive, true)));
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(users.businessId, businessId),
+          eq(users.isActive, true),
+          eq(users.credentialsVersion, credentialsVersion),
+        ),
+      );
     return found ?? null;
   }
 
@@ -147,7 +211,7 @@ export class AuthService {
         if (!business) {
           throw new Error('Inserting the business returned no row');
         }
-        const [user] = await tx
+        const [owner] = await tx
           .insert(users)
           .values({
             businessId: business.id,
@@ -156,11 +220,12 @@ export class AuthService {
             passwordHash,
             role: 'owner',
           })
-          .returning(userColumns);
-        if (!user) {
+          .returning({ ...userColumns, credentialsVersion: users.credentialsVersion });
+        if (!owner) {
           throw new Error('Inserting the owner returned no row');
         }
-        return { user, business };
+        const { credentialsVersion, ...user } = owner;
+        return { user, business, credentialsVersion };
       });
     } catch (error) {
       if (isUniqueViolation(error, USERS_EMAIL_UNIQUE)) {
@@ -170,13 +235,28 @@ export class AuthService {
     }
   }
 
-  private async signIn({ user, business }: Account): Promise<Issued<AuthSession>> {
-    const issued = await this.tokens.issue(user.id, {
+  private async signIn({
+    user,
+    business,
+    credentialsVersion,
+  }: Account): Promise<Issued<AuthSession>> {
+    const { body, refreshToken } = await this.issue(user.id, {
+      businessId: business.id,
+      credentialsVersion,
+    });
+    return { body: { ...body, user, business }, refreshToken };
+  }
+
+  private async issue(
+    userId: string,
+    { businessId, credentialsVersion }: TokenClaims,
+  ): Promise<Issued<AccessToken>> {
+    const issued = await this.tokens.issue(userId, {
       method: 'password',
-      claims: { businessId: business.id },
+      claims: { businessId, credentialsVersion },
     });
     return {
-      body: { accessToken: issued.accessToken, expiresIn: issued.expiresIn, user, business },
+      body: { accessToken: issued.accessToken, expiresIn: issued.expiresIn },
       refreshToken: issued.refreshToken,
     };
   }

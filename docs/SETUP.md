@@ -143,7 +143,7 @@ pnpm test:e2e    # API e2e tests, needs Postgres running
 pnpm build
 ```
 
-The e2e tests never use the dev database. They run on `inventory_test` on the same Postgres server, which they create and migrate on their own, and each test is rolled back when it ends. See [Tests and the scratch database](../README.md#tests-and-the-scratch-database).
+The e2e tests never use the dev database. They run on `inventory_test` on the same Postgres server, which they create and migrate on their own, and each test is rolled back when it ends. The concurrency tests commit on their own pool instead and delete their rows before and after the file. See [Tests and the scratch database](../README.md#tests-and-the-scratch-database).
 
 ## 5. Run in production
 
@@ -212,7 +212,7 @@ The containers speak plain HTTP. The web app and the API must share a registrabl
 
 `pnpm docker:prod:clean` deletes the production database volume. It asks you to type `inventory-prod` and takes a dump to `backups/` first.
 
-**Production has no way to migrate the database yet.** The production API image contains only the built app: no `drizzle-kit`, no `apps/api/drizzle` folder and no production migrate script, and `pnpm docker:db:migrate` only reaches the dev stack. A migration path has to be built before the first production deploy; that work belongs to the platform side (bastion), and until it exists the production database stays without tables.
+**Production has no way to migrate the database yet.** The production API image contains only the built app: no `drizzle-kit`, no `apps/api/drizzle` folder and no production migrate script, and `pnpm docker:db:migrate` only reaches the dev stack. A migration path has to be built before the first production deploy; that work belongs to the platform side (bastion), and until it exists the production database stays without tables. A second item for the same review, a pooled connection that drizzle never releases when `BEGIN` fails, is listed under Later phases in `docs/plans/core-api.md`.
 
 ## 6. Troubleshooting
 

@@ -8,8 +8,8 @@ Reviewer: sentinel
 ## How each task runs
 
 1. The lead posts the task summary and deliverables. The founder approves it or changes it.
-2. nest-builder implements that task and nothing else.
-3. sentinel reviews it. Findings go back to nest-builder, at most two rounds before the founder decides.
+2. Three nest-builders implement that task and nothing else, in parallel. The lead writes a shared contract first (file owners, signatures, response shapes, error codes), and each builder owns its own files. One of them owns the schema, the migration and the shared files.
+3. Four sentinels review it in parallel, each owning one area. Only one of them runs the full e2e suite and the dev database check, because e2e runs share the scratch database. The live probes only read, so any of them can run those. The lead merges their findings into one list, which goes back to the builders, at most two rounds before the founder decides.
 4. The founder tests the task through Swagger and curl, then reviews it.
 5. The lead shows the commit message, then commits only that task's files. After that comes the next task's summary.
 
@@ -19,7 +19,7 @@ Rules come from `apps/api/AGENTS.md` and `~/.claude/standards/engineering-playbo
 
 **In this plan:** FR-01 to FR-05, FR-11, FR-12, FR-14, purchase orders, and restocking policies. NFR-01, 02, 05, 06, 07 and 09 shape every task.
 
-**Later phases:** the Python FastAPI service (FR-06 to FR-10: forecasting, risk scoring, the restocking engine and PuLP budget optimisation), the AI assistant (FR-13), email notifications, CSV imports, and sale voids and returns.
+**Later phases:** the Python FastAPI service (FR-06 to FR-10: forecasting, risk scoring, the restocking engine and PuLP budget optimisation), the AI assistant (FR-13), email notifications, CSV imports, sale voids and returns, and step up authentication for sensitive Owner actions.
 
 ## Decisions
 
@@ -41,7 +41,7 @@ Rules come from `apps/api/AGENTS.md` and `~/.claude/standards/engineering-playbo
 Task 2 sets these up, and every later task follows them.
 
 * **Paths and keys:** every route is under `/api`, and JSON keys are camelCase.
-* **IDs:** UUID v7 from Postgres 18's `uuidv7()`. Every id path parameter is validated as a UUID.
+* **IDs:** UUID v7 from Postgres 18's `uuidv7()`. Every id a request carries, in the path, the body or the query, is validated and lowercased by the shared `uuid()` schema.
 * **Money:** an integer in the currency's minor units, stored as bigint. Each business has one currency (an ISO 4217 code), set at sign up. The API returns the same integer, so `unitPrice: 1250` means 12.50.
 * **Quantities:** integers.
 * **Dates:** date only values such as expiry dates use `YYYY-MM-DD`. Date times are ISO 8601 in UTC. "Today" means today in the business's timezone.
@@ -87,8 +87,8 @@ Task 2 sets these up, and every later task follows them.
 | Table | Holds |
 |---|---|
 | `businesses` | Name, currency, timezone and settings such as the expiry warning window |
-| `users` | Business, email (unique), full name, password hash, role, active flag |
-| Auth store tables | Refresh tokens and token families, as `@nestjs/authentication` defines them |
+| `users` | Business, email (unique), full name, password hash, role, active flag, password change flag, credentials version |
+| `refresh_tokens` | Refresh tokens, stored hashed, each with its family id, expiry and claims. One table that follows the `@nestjs/authentication` reference store, with no separate family table |
 | `units` | Units of measure for each business |
 | `suppliers` | Contact details and the default lead time in days |
 | `categories` | Product categories for each business |
@@ -180,11 +180,16 @@ Task 2 sets these up, and every later task follows them.
   * `POST /users/:id/deactivate`
   * `POST /users/:id/activate`
   * `POST /users/:id/reset-password` (the Owner sets a temporary password)
-* Deactivating a user revokes their tokens. The last active Owner cannot be demoted or deactivated.
+* Deactivating a user or resetting their password revokes their tokens, after the change commits. The last active Owner cannot be demoted or deactivated (409 `E_LAST_OWNER`). An Owner cannot reset their own password here, and uses change password instead.
+* A credentials version on each user, which change password, reset and deactivate raise and every token carries, so those three end existing access tokens at once.
+* `POST /auth/change-password` (the current and the new password), which signs out every session and starts a fresh one. A `passwordChangeRequired` flag that creating a user and resetting a password set, that changing it clears, and that register, login and `me` return. The web app sends the user to a change password screen; the API does not block other routes.
+* The refresh token store's concurrent contract cases, deferred from Task 3, and a race test for the last Owner rule, both on their own connection pool.
 
 **Done when:**
 * Each role gets 403 where the matrix says it should.
 * Another business's user answers 404.
+* A deactivated user's access token and refresh cookie stop working at once, and so do a user's old tokens after a password reset or change.
+* Two Owners demoting or deactivating each other at the same moment leave exactly one active Owner.
 
 ### Task 5. Business settings and units of measure
 
@@ -363,6 +368,8 @@ Task 2 sets these up, and every later task follows them.
   * a read only database role for the service
   * recommendations stored by NestJS, with approval creating a draft purchase order
 * **AI assistant:** read only tools backed by these endpoints (FR-13, NFR-12).
+* **Security:** step up authentication for sensitive Owner actions. The API asks for the caller's current password before it creates, promotes or activates an Owner, deactivates or demotes an Owner, or resets a password, so a stolen Owner access token alone cannot add an Owner or remove one.
+* **Before production (owner: bastion):** drizzle-orm 0.45.4 sends `BEGIN` outside the try/finally that releases a node-postgres connection (`node-postgres/session.js`), so a transaction whose `BEGIN` itself fails never returns its connection to the pool. Choose a guarded wrapper or an upgrade that fixes it; an upgrade needs the founder's approval.
 * **Further features:**
   * email notifications through the existing SMTP setup
   * sale voids and returns

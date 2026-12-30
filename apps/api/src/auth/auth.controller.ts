@@ -16,6 +16,8 @@ import {
   accessTokenResponse,
   type AuthSession,
   authSessionResponse,
+  type ChangePasswordBody,
+  changePasswordBody,
   type LoginBody,
   loginBody,
   type Me,
@@ -35,6 +37,7 @@ const USER_EXAMPLE = {
   email: 'ada@example.com',
   fullName: 'Ada Obi',
   role: 'owner' as const,
+  passwordChangeRequired: false,
 };
 const BUSINESS_EXAMPLE = {
   id: '0190f1a2-7b3c-7d4e-8f50-123456789abd',
@@ -157,7 +160,7 @@ export class AuthController {
     description: [
       'Reads the __Host-refresh_token cookie, replaces it with a new one, and answers a new access token. Send no body. A request carrying the cookie twice counts as carrying none.',
       'Each refresh token works once. Sending one that was already used signs that sign in out everywhere it was used, so both copies stop working.',
-      'A missing, invalid, expired or revoked cookie answers 401, and so does a user who was deactivated.',
+      'A missing, invalid, expired or revoked cookie answers 401, and so does a user who was deactivated or whose password was changed or reset after the cookie was issued.',
     ].join(' '),
   })
   @ApiOkResponse({
@@ -166,7 +169,11 @@ export class AuthController {
     example: ACCESS_TOKEN_EXAMPLE,
     headers: SETS_REFRESH_COOKIE,
   })
-  @ApiErrorResponses('E_UNAUTHENTICATED')
+  @ApiErrorResponses({
+    code: 'E_UNAUTHENTICATED',
+    description:
+      'The __Host-refresh_token cookie is missing, sent twice, invalid, expired, revoked or already used, or its user was deactivated or had their password changed or reset after it was issued.',
+  })
   async refresh(
     @RefreshTokenCookie() refreshToken: string | undefined,
     @Res({ passthrough: true }) res: Response,
@@ -201,7 +208,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'The signed in user and their business',
     description:
-      'Answers the user the access token belongs to, with their business. A deactivated user gets 401 even with a token that has not expired.',
+      'Answers the user the access token belongs to, with their business. A token that has not expired still gets 401 once its user is deactivated or their password is changed or reset.',
   })
   @ApiOkResponse({
     description: 'The current user and business.',
@@ -211,5 +218,44 @@ export class AuthController {
   @ApiErrorResponses('E_UNAUTHENTICATED')
   me(@CurrentUser() principal: Principal): Promise<Me> {
     return this.auth.me(principal.userId, principal.businessId);
+  }
+
+  @Post('change-password')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: LOGIN_THROTTLE })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Change your own password',
+    description: [
+      'Checks the current password, stores the new one and sets passwordChangeRequired to false. Any role may call it.',
+      'It signs the user out everywhere, so every refresh cookie stops working, this one too. Every access token issued before stops working at once, including the one sent with this request, so the client swaps its own for the new one. The answer starts a fresh sign in with a new access token and a new refresh cookie.',
+      'A wrong current password answers 422 on currentPassword with "Is incorrect". A new password that equals the current one answers 422 on newPassword with "Must differ from the current password".',
+      `Limited to ${LOGIN_THROTTLE.limit} requests a minute per IP address. ${RATE_LIMIT_NOTE}`,
+    ].join(' '),
+  })
+  @ApiOkResponse({
+    description: 'The password is changed, and a fresh sign in started.',
+    standardSchema: accessTokenResponse,
+    example: ACCESS_TOKEN_EXAMPLE,
+    headers: SETS_REFRESH_COOKIE,
+  })
+  @ApiErrorResponses(
+    'E_UNAUTHENTICATED',
+    { code: 'E_VALIDATION', details: [{ field: 'currentPassword', message: 'Is incorrect' }] },
+    'E_RATE_LIMITED',
+  )
+  async changePassword(
+    @CurrentUser() principal: Principal,
+    @Body({ schema: changePasswordBody }) payload: ChangePasswordBody,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AccessToken> {
+    const { body, refreshToken } = await this.auth.changePassword(
+      principal.userId,
+      principal.businessId,
+      payload,
+    );
+    this.refreshCookie.set(res, refreshToken);
+    return body;
   }
 }
