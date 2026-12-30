@@ -133,3 +133,15 @@ Record significant technical decisions here, including context, options consider
 * The rule that a unit products use cannot be deactivated moves to Task 7, because products do not exist yet. Task 7 checks it in the same transaction as the deactivate, and until then deactivating a unit has no such check.
 
 **Consequences.** Goods sold loose by weight or volume need a unit small enough to count in whole numbers, such as the gram or the millilitre. Tests that count a business's units allow for the seven defaults.
+
+## 2026-12-30 Suppliers and a lighter task loop
+
+**Context.** Task 6 adds suppliers. How their names clash, how missing contact details are stored and what lead time a new supplier gets are not obvious from the code. After five tasks, four reviewers and up to two rounds of fixes also cost more than they found on a task that follows an existing module.
+
+**Decision.** Approved by the founder on 2026-12-30.
+* Supplier names are unique within a business, ignoring case, exactly like unit names: tidied with `uniqueName()`, held by a unique index on the business id and the lowercased name, and a clash answers 409 `E_NAME_TAKEN`. A deactivated supplier keeps its name.
+* Optional text (contact name, phone, email, address and notes) is stored as `""`, never null, in a not null column that defaults to `""`. Sending `""` clears a field. Responses already give missing text as `""`, so the database and the API say the same thing.
+* Lead time days is a whole number from 0 to 365, and 7 when a create leaves it out. A check constraint on `suppliers` holds the same range. Zero covers a supplier who delivers the same day.
+* From Task 6 on, each task gets one sentinel pass, and only its Blockers and Majors are fixed. Then the lead curls every endpoint of the task against the local server before the commit. Builders still write the e2e tests that "Done means" asks for.
+
+**Consequences.** Minor findings and nits stay as they are unless a later task picks them up. The curl run is the check that a fix made after the single review still works.

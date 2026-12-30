@@ -50,6 +50,13 @@
       "when": 1798641676607,
       "tag": "0006_add_units_and_business_expiry_warning_days",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798669908983,
+      "tag": "0007_create_suppliers",
+      "breakpoints": true
     }
   ]
 }

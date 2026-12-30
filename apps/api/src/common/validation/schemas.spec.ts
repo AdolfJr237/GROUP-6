@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import {
   dateOnly,
+  intRange,
   MAX_INT4,
   MAX_PAGE,
   nonNegativeInt,
+  optionalText,
   paginationQuery,
   queryBoolean,
   queryInt,
@@ -131,6 +133,85 @@ describe('nonNegativeInt', () => {
   });
 });
 
+describe('intRange', () => {
+  const schema = intRange({ min: 0, max: 365 });
+
+  it.each([0, 7, 365])('accepts %d', (value) => {
+    expect(schema.parse(value)).toBe(value);
+  });
+
+  it.each([-1, -1e20, Number.MIN_SAFE_INTEGER - 1])('rejects %d as below the range', (value) => {
+    expect(messages(schema, value)).toEqual(['Must be at least 0']);
+  });
+
+  it.each([366, 1e20, Number.MAX_SAFE_INTEGER + 2])('rejects %d as above the range', (value) => {
+    expect(messages(schema, value)).toEqual(['Must be at most 365']);
+  });
+
+  it('names its own bounds', () => {
+    expect(messages(intRange({ min: 1, max: 30 }), 0)).toEqual(['Must be at least 1']);
+    expect(messages(intRange({ min: 1, max: 30 }), 31)).toEqual(['Must be at most 30']);
+  });
+
+  it.each([1.5, '30', '', null, true, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects %j as not a whole number',
+    (value) => {
+      expect(messages(schema, value)).toEqual(['Must be a whole number']);
+    },
+  );
+
+  it('reports a missing value as required', () => {
+    expect(messages(schema, undefined)).toEqual(['Required']);
+  });
+
+  it.each(['input', 'output'] as const)('documents the range in its %s JSON Schema', (io) => {
+    expect(z.toJSONSchema(intRange({ min: 0, max: 365 }), { io })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'integer',
+      minimum: 0,
+      maximum: 365,
+    });
+  });
+});
+
+describe('optionalText', () => {
+  it('trims the value', () => {
+    expect(optionalText().parse('  Ada Obi  ')).toBe('Ada Obi');
+  });
+
+  it.each(['', '   ', '\t\n'])('keeps %j as an empty value', (value) => {
+    expect(optionalText().parse(value)).toBe('');
+  });
+
+  it('counts the length after trimming', () => {
+    expect(optionalText(3).parse(' abc ')).toBe('abc');
+    expect(messages(optionalText(3), 'abcd')).toEqual(['Must be at most 3 characters']);
+  });
+
+  it.each(['a\u0000b', '\u0000', 'Ikeja\u0000'])(
+    'rejects %j, which Postgres cannot store',
+    (value) => {
+      expect(messages(optionalText(), value)).toEqual(['Must not contain a null character']);
+    },
+  );
+
+  it.each([null, 5, true, ['a']])('rejects %j as not text', (value) => {
+    expect(messages(optionalText(), value)).toEqual(['Must be text']);
+  });
+
+  it('reports a missing value as required when the caller does not make it optional', () => {
+    expect(messages(optionalText(), undefined)).toEqual(['Required']);
+  });
+
+  it.each(['input', 'output'] as const)('stays a plain string in its %s JSON Schema', (io) => {
+    expect(z.toJSONSchema(optionalText(30), { io })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      maxLength: 30,
+    });
+  });
+});
+
 describe('requiredText', () => {
   it('trims the value', () => {
     expect(requiredText().parse('  Rice 5kg  ')).toBe('Rice 5kg');
@@ -164,14 +245,17 @@ describe('uniqueName', () => {
     expect(uniqueName().parse('Caf\u00e9')).toBe('Caf\u00e9');
   });
 
-  it.each([' Piece   Box ', 'Piece Box', 'Piece\tBox', '\u00a0Piece\u3000\n Box\u2028'])(
-    'turns %j into "Piece Box"',
-    (value) => {
-      expect(uniqueName().parse(value)).toBe('Piece Box');
-    },
-  );
+  it.each([
+    ' Piece   Box ',
+    'Piece Box',
+    'Piece\tBox',
+    '\u00a0Piece\u3000\n Box\u2028',
+    'Piece\u0085Box',
+  ])('turns %j into "Piece Box"', (value) => {
+    expect(uniqueName().parse(value)).toBe('Piece Box');
+  });
 
-  it.each(['', '   ', '\t\n', '\u00a0\u3000\u2003'])(
+  it.each(['', '   ', '\t\n', '\u00a0\u3000\u2003', '\u0085'])(
     'rejects %j, which is blank once tidied',
     (value) => {
       expect(messages(uniqueName(), value)).toEqual(['Must not be blank']);

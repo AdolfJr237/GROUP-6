@@ -49,6 +49,23 @@ export function nonNegativeInt({ max = MAX_INT4 } = {}) {
     .max(max, tooBig);
 }
 
+export function intRange({ min, max }: { min: number; max: number }) {
+  const tooSmall = `Must be at least ${min}`;
+  const tooBig = `Must be at most ${max}`;
+  return z
+    .int({
+      abort: true,
+      // z.int() refuses numbers past the safe range itself, so its own bounds get our words too.
+      error: (issue) => {
+        if (issue.input === undefined) return 'Required';
+        if (issue.code === 'too_big') return tooBig;
+        return issue.code === 'too_small' ? tooSmall : 'Must be a whole number';
+      },
+    })
+    .min(min, tooSmall)
+    .max(max, tooBig);
+}
+
 export function requiredText(maxLength = 255) {
   return z
     .string({ error: requiredOr('Must be text') })
@@ -58,12 +75,22 @@ export function requiredText(maxLength = 255) {
     .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
 }
 
+// "" means no value, so the column stays not null.
+export function optionalText(maxLength = 255) {
+  return z
+    .string({ error: requiredOr('Must be text') })
+    .trim()
+    .max(maxLength, `Must be at most ${maxLength} characters`)
+    .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
+}
+
 // Two names that look the same must compare the same, so composed characters and spacing are tidied first.
+// \s misses U+0085, the next line character.
 export function uniqueName(maxLength = 255) {
   return z
     .string({ error: requiredOr('Must be text') })
     .normalize('NFC')
-    .overwrite((value) => value.replace(/\s+/g, ' ').trim())
+    .overwrite((value) => value.replace(/[\s\u0085]+/g, ' ').trim())
     .min(1, 'Must not be blank')
     .max(maxLength, `Must be at most ${maxLength} characters`)
     .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');

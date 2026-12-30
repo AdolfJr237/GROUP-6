@@ -5,6 +5,7 @@ import { BusinessModule } from './business/business.module.js';
 import { validateEnv } from './config/env.js';
 import { DatabaseModule } from './database/database.module.js';
 import { HealthModule } from './health/health.module.js';
+import { SuppliersModule } from './suppliers/suppliers.module.js';
 import { UnitsModule } from './units/units.module.js';
 import { UsersModule } from './users/users.module.js';
 
@@ -15,6 +16,7 @@ import { UsersModule } from './users/users.module.js';
     AuthModule,
     BusinessModule,
     HealthModule,
+    SuppliersModule,
     UnitsModule,
     UsersModule,
   ],

@@ -9,9 +9,11 @@ Reviewer: sentinel
 
 1. The lead posts the task summary and deliverables. The founder approves it or changes it.
 2. Three nest-builders implement that task and nothing else, in parallel. The lead writes a shared contract first (file owners, signatures, response shapes, error codes), and each builder owns its own files. One of them owns the schema, the migration and the shared files.
-3. Four sentinels review it in parallel, each owning one area. Only one of them runs the full e2e suite and the dev database check, because e2e runs share the scratch database. The live probes only read, so any of them can run those. The lead merges their findings into one list, which goes back to the builders, at most two rounds before the founder decides.
-4. The founder tests the task through Swagger and curl, then reviews it.
-5. The lead shows the commit message, then commits only that task's files. After that comes the next task's summary.
+3. One sentinel reviews the task in a single pass. Only its Blockers and Majors go back to the builders to fix. The builders still write the e2e tests that "Done means" asks for.
+4. The lead runs the full suite once, then curls every endpoint of the task against the local server and shows the founder the real responses. If they work, the task is done.
+5. The lead commits only that task's files and shows the commit message. After that comes the next task's summary.
+
+This lighter loop starts with Task 6 (DECISIONS.md, 2026-12-30). Tasks 1 to 5 had four sentinels review in parallel, each owning one area, and up to two rounds of fixes before the founder decided.
 
 Rules come from `apps/api/AGENTS.md` and `~/.claude/standards/engineering-playbook.md`, in that order. A task that adds a dependency names it in its summary, and nothing is installed before the founder approves it.
 
@@ -214,10 +216,18 @@ Task 2 sets these up, and every later task follows them.
 **Goal:** suppliers with their lead times.
 
 **Deliverables:**
-* `GET /suppliers` (search and active filters), `POST /suppliers`, `GET /suppliers/:id`, `PATCH /suppliers/:id`, `POST /suppliers/:id/deactivate` and `POST /suppliers/:id/activate`.
-* Supplier fields: name, contact name, phone, email, address, lead time days and notes.
+* `GET /suppliers`, `POST /suppliers`, `GET /suppliers/:id`, `PATCH /suppliers/:id`, `POST /suppliers/:id/deactivate` and `POST /suppliers/:id/activate`. Every role reads them, and the Owner and Managers change them.
+* The list filters by active, and its search matches part of the name, the contact name or the email in any case. It sorts by name ignoring case.
+* Supplier fields: name, contact name, phone, email, address, lead time days and notes. Only the name is required.
+  * Optional text is stored as `""`, never null, and defaults to `""`. Sending `""` in a PATCH clears it.
+  * Limits: name and contact name 120 characters, phone 30 (digits, spaces and `+ ( ) -` only), email 254 (trimmed and lowercased, not unique), address 500 and notes 1000.
+  * Lead time days is a whole number from 0 to 365, 7 by default, and a check constraint holds the same range.
+* Shared helpers in `src/common/validation`: `intRange({ min, max })`, which the business expiry warning days use too, and `optionalText(maxLength)`. `uniqueName()` also collapses U+0085, which JavaScript's `\s` misses.
 
-**Done when:** the "Done means" checklist passes.
+**Done when:**
+* Supplier names are unique within a business, ignoring case, and tidied with `uniqueName()` as unit names are. A deactivated supplier keeps its name. A clash answers 409 `E_NAME_TAKEN`.
+* Deactivate and activate can be repeated, as for units.
+* The "Done means" checklist passes.
 
 ### Task 7. Categories and products (FR-02)
 
@@ -230,12 +240,14 @@ Task 2 sets these up, and every later task follows them.
   * The list filters by search (name or SKU), category, supplier, active and low stock.
   * Each product shows `onHand`, summed in SQL.
   * Products can be deactivated and activated.
-* Carried over from the Task 5 review:
-  * `uniqueName()` also collapses U+0085, which JavaScript's `\s` misses, so a name made only of it is refused as blank.
+* Carried over from the Task 5 and Task 6 reviews:
   * The units Swagger notes on names describe the whole rule: any whitespace collapsed, and accents stored composed (NFC).
-  * Unit search is tidied the same way as names, so a pasted double space or a decomposed accent still matches.
-  * Lead time days and shelf life days use one shared whole number range helper, moved out of `expiryWarningDays()` in `src/business`.
+  * Unit and supplier search is tidied the same way as names, so a pasted double space or a decomposed accent still matches.
   * The users list test title stops claiming it proves the order by id.
+  * `requiredText()` and `optionalText()` treat U+0085 as space, since `String.prototype.trim()` keeps it, so a value made only of it counts as blank.
+  * A supplier phone number must contain at least one digit, so values such as `()` are refused.
+  * Each list reads its page and its total in one statement or one read only transaction, so the two agree during concurrent writes.
+  * The service specs for units and suppliers check behaviour rather than Drizzle's exact SQL text, so a Drizzle upgrade does not break them.
 
 **Done when:**
 * A duplicate SKU answers 409.
