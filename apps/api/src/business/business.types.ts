@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { currencyDigitsField } from '../common/currency/index.js';
 import { MAX_EXPIRY_WARNING_DAYS, MIN_EXPIRY_WARNING_DAYS } from '../database/schema/index.js';
 
 export const businessResponse = z
@@ -8,6 +9,7 @@ export const businessResponse = z
     currency: z.string().length(3).meta({
       description: 'ISO 4217 code, fixed at sign up. Every amount is in its minor units.',
     }),
+    currencyDigits: currencyDigitsField(),
     timezone: z.string().meta({ description: 'IANA time zone. "Today" means today in this zone.' }),
     expiryWarningDays: z
       .int()

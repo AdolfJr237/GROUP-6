@@ -70,6 +70,7 @@ describe('Business settings (e2e)', () => {
           id: owner.business.id,
           name: 'Kiosk Berlin',
           currency: 'EUR',
+          currencyDigits: 2,
           timezone: 'Europe/Berlin',
           expiryWarningDays: 30,
           createdAt: row?.createdAt.toISOString(),
@@ -77,6 +78,23 @@ describe('Business settings (e2e)', () => {
         });
       }
     });
+
+    it.each([
+      { currency: 'HUF', timezone: 'Europe/Budapest', digits: 2 },
+      { currency: 'JPY', timezone: 'Asia/Tokyo', digits: 0 },
+    ])(
+      'answers currencyDigits $digits for a $currency business, from ISO 4217 rather than Intl',
+      async ({ currency, timezone, digits }) => {
+        const owner = await signUpOwner({ currency, timezone });
+
+        expect(owner.business).toMatchObject({ currency, currencyDigits: digits });
+        expect((await me(owner.accessToken).expect(200)).body.business).toMatchObject({
+          currency,
+          currencyDigits: digits,
+        });
+        expect(await read(owner.accessToken)).toMatchObject({ currency, currencyDigits: digits });
+      },
+    );
 
     it('answers 401 E_UNAUTHENTICATED without a token', async () => {
       const res = await http().get('/api/business').expect(401);
@@ -128,6 +146,7 @@ describe('Business settings (e2e)', () => {
         id: owner.business.id,
         name: updated.name,
         currency: 'NGN',
+        currencyDigits: 2,
         timezone: updated.timezone,
       });
     });
@@ -314,11 +333,13 @@ describe('Business settings (e2e)', () => {
         'id',
         'name',
         'currency',
+        'currencyDigits',
         'timezone',
         'expiryWarningDays',
         'createdAt',
         'updatedAt',
       ]);
+      expect(business?.properties?.currencyDigits?.description).toContain('ISO 4217');
 
       const examples = patch?.responses['422']?.content['application/json']?.examples ?? {};
       expect(Object.entries(examples).map(([name, { summary }]) => [name, summary])).toEqual([

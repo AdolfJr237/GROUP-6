@@ -18,6 +18,7 @@ const UNKNOWN_ID = '0190f1a2-7b3c-7d4e-8f50-123456789abc';
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const ID_MESSAGE = 'Must be a UUID';
 const PHONE_MESSAGE = 'Must contain only digits, spaces and + ( ) -';
+const PHONE_DIGIT_MESSAGE = 'Must contain at least one digit';
 const EMAIL_MESSAGE = 'Must be an email address';
 const EMPTY_UPDATE_MESSAGE = 'Must include at least one field';
 const SUPPLIER_FIELDS = [
@@ -247,6 +248,23 @@ describe('Suppliers (e2e)', () => {
       }
     });
 
+    it.each([
+      ['a double space', 'acme  foods'],
+      ['tabs and a line break', 'ACME\t\nFOODS'],
+      ['a decomposed accent', 'cafe\u0301'],
+      ['a decomposed accent and a double space', ' cafe\u0301  supplies '],
+    ])('finds the stored name from a search with %s', async (_label, search) => {
+      const owner = await signUpOwner();
+      const acme = await addSupplier(owner.accessToken, 'Acme Foods');
+      const cafe = await addSupplier(owner.accessToken, 'Caf\u00e9 Supplies');
+      const expected = search.toLowerCase().includes('acme') ? acme : cafe;
+
+      const res = await list(owner.accessToken, { search }).expect(200);
+
+      expect(suppliersOf(res)).toEqual([expected]);
+      expect(metaOf(res).total).toBe(1);
+    });
+
     it('treats %, _ and \\ in the search as plain characters', async () => {
       const owner = await signUpOwner();
       await addSupplier(owner.accessToken, 'Bag 50%');
@@ -361,6 +379,18 @@ describe('Suppliers (e2e)', () => {
       }).expect(201);
 
       expect(res.body).toMatchObject({ name: 'Acme Foods', ...DEFAULTS });
+      expect(res.body).toEqual(await storedSupplier((res.body as Supplier).id));
+    });
+
+    it('stores a phone with at least one digit among the other characters', async () => {
+      const owner = await signUpOwner();
+
+      const res = await createSupplier(owner.accessToken, {
+        name: 'Acme Foods',
+        phone: ' (0) ',
+      }).expect(201);
+
+      expect((res.body as Supplier).phone).toBe('(0)');
       expect(res.body).toEqual(await storedSupplier((res.body as Supplier).id));
     });
 
@@ -798,7 +828,9 @@ describe('Suppliers (e2e)', () => {
       ['isActive=', 'isActive', 'Must not be blank'],
       ['isActive=true&isActive=false', 'isActive', 'Must be a single value'],
       ['search=%20%20', 'search', 'Must not be blank'],
+      ['search=%C2%85', 'search', 'Must not be blank'],
       [`search=${'a'.repeat(101)}`, 'search', 'Must be at most 100 characters'],
+      ['search=acme&search=bolu', 'search', 'Must be text'],
       ['limit=101', 'limit', 'Must be at most 100'],
       ['limit=0', 'limit', 'Must be at least 1'],
       ['limit=ten', 'limit', 'Must be a whole number'],
@@ -854,6 +886,8 @@ describe('Suppliers (e2e)', () => {
       [{ phone: '1'.repeat(31) }, 'phone', 'Must be at most 30 characters'],
       [{ phone: 'call me' }, 'phone', PHONE_MESSAGE],
       [{ phone: '0801.555.0100' }, 'phone', PHONE_MESSAGE],
+      [{ phone: '()' }, 'phone', PHONE_DIGIT_MESSAGE],
+      [{ phone: ' + ( ) - ' }, 'phone', PHONE_DIGIT_MESSAGE],
       [{ phone: null }, 'phone', 'Must be text'],
       [{ email: 'not-an-email' }, 'email', EMAIL_MESSAGE],
       [{ email: 'ada@' }, 'email', EMAIL_MESSAGE],
@@ -901,6 +935,7 @@ describe('Suppliers (e2e)', () => {
       [{ contactName: 'c'.repeat(121) }, 'contactName', 'Must be at most 120 characters'],
       [{ contactName: null }, 'contactName', 'Must be text'],
       [{ phone: 'call me' }, 'phone', PHONE_MESSAGE],
+      [{ phone: '()' }, 'phone', PHONE_DIGIT_MESSAGE],
       [{ phone: null }, 'phone', 'Must be text'],
       [{ email: 'not-an-email' }, 'email', EMAIL_MESSAGE],
       [{ email: null }, 'email', EMAIL_MESSAGE],
@@ -1032,6 +1067,23 @@ describe('Suppliers (e2e)', () => {
       expect(
         Object.entries(content?.examples ?? {}).map(([name, { summary }]) => [name, summary]),
       ).toContainEqual(['E_VALIDATION', EMPTY_UPDATE_MESSAGE]);
+    });
+
+    it('documents the phone digit rule and the whole name rule', async () => {
+      const doc = await docs();
+      const create = doc.paths['/api/suppliers']?.post;
+
+      const examples = create?.responses['422']?.content['application/json']?.examples ?? {};
+      expect(Object.values(examples).map(({ summary }) => summary)).toContain(
+        `phone: ${PHONE_DIGIT_MESSAGE}`,
+      );
+      expect(bodySchema(doc, create).properties?.phone?.description).toContain(
+        'at least one digit',
+      );
+      for (const operation of [create, doc.paths['/api/suppliers/{id}']?.patch]) {
+        expect(operation?.description).toContain('every run of whitespace');
+        expect(operation?.description).toContain('NFC');
+      }
     });
 
     it('documents the Supplier response and strict bodies with the field limits', async () => {

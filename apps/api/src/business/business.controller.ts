@@ -16,6 +16,7 @@ const BUSINESS_EXAMPLE: Business = {
   id: '0190f1a2-7b3c-7d4e-8f50-123456789abd',
   name: 'Corner Shop',
   currency: 'NGN',
+  currencyDigits: 2,
   timezone: 'Africa/Lagos',
   expiryWarningDays: 30,
   createdAt: '2026-12-29T09:30:00.000Z',
@@ -54,7 +55,7 @@ export class BusinessController {
   @ApiOperation({
     summary: 'Get your business settings',
     description:
-      'Answers the business you are signed in to: its name, currency, time zone and expiry warning window. Every role may call it.',
+      "Answers the business you are signed in to: its name, its currency and that currency's decimal places, its time zone and its expiry warning window. Every role may call it.",
   })
   @ApiOkResponse({
     description: 'The business.',

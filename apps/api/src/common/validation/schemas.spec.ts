@@ -10,6 +10,7 @@ import {
   queryBoolean,
   queryInt,
   requiredText,
+  searchText,
   uniqueName,
   uuid,
 } from './schemas.js';
@@ -179,8 +180,17 @@ describe('optionalText', () => {
     expect(optionalText().parse('  Ada Obi  ')).toBe('Ada Obi');
   });
 
-  it.each(['', '   ', '\t\n'])('keeps %j as an empty value', (value) => {
+  it.each(['', '   ', '\t\n', '\u0085', '\u0085 \u0085'])('keeps %j as an empty value', (value) => {
     expect(optionalText().parse(value)).toBe('');
+  });
+
+  it('trims the next line character at the ends and keeps it inside', () => {
+    expect(optionalText().parse('\u0085Ikeja\u0085')).toBe('Ikeja');
+    expect(optionalText().parse('Ikeja\u0085Lagos')).toBe('Ikeja\u0085Lagos');
+  });
+
+  it('keeps line breaks and spacing inside the value', () => {
+    expect(optionalText().parse(' Gate 2\n\nRing  twice ')).toBe('Gate 2\n\nRing  twice');
   });
 
   it('counts the length after trimming', () => {
@@ -217,8 +227,21 @@ describe('requiredText', () => {
     expect(requiredText().parse('  Rice 5kg  ')).toBe('Rice 5kg');
   });
 
-  it.each(['', '   ', '\t\n'])('rejects the blank value %j', (value) => {
-    expect(messages(requiredText(), value)).toEqual(['Must not be blank']);
+  it.each(['', '   ', '\t\n', '\u0085', '\u0085\u00a0\u0085'])(
+    'rejects the blank value %j',
+    (value) => {
+      expect(messages(requiredText(), value)).toEqual(['Must not be blank']);
+    },
+  );
+
+  it('trims the next line character at the ends and keeps it inside', () => {
+    expect(requiredText().parse('\u0085Rice\u0085')).toBe('Rice');
+    expect(requiredText().parse('Rice\u00855kg')).toBe('Rice\u00855kg');
+  });
+
+  it('trims a value with a long run of inner spaces without backtracking', () => {
+    const value = `a${' '.repeat(200_000)}b`;
+    expect(requiredText(value.length).parse(` ${value} `)).toBe(value);
   });
 
   it('counts the length after trimming', () => {
@@ -287,6 +310,57 @@ describe('uniqueName', () => {
       type: 'string',
       minLength: 1,
       maxLength: 50,
+    });
+  });
+});
+
+describe('searchText', () => {
+  it('composes a decomposed accent, so it matches the name as stored', () => {
+    expect(searchText().parse('Cafe\u0301')).toBe('Caf\u00e9');
+  });
+
+  it.each([' Rice   5kg ', 'Rice\t5kg', '\u00a0Rice\u3000\n 5kg\u2028', 'Rice\u0085\u00855kg'])(
+    'turns %j into "Rice 5kg"',
+    (value) => {
+      expect(searchText().parse(value)).toBe('Rice 5kg');
+    },
+  );
+
+  it.each(['', '   ', '\t\n', '\u00a0\u3000\u2003', '\u0085'])(
+    'rejects %j, which is blank once tidied',
+    (value) => {
+      expect(messages(searchText(), value)).toEqual(['Must not be blank']);
+    },
+  );
+
+  it('allows 100 characters by default, counted after tidying', () => {
+    expect(searchText().parse(` ${'a'.repeat(100)} `)).toBe('a'.repeat(100));
+    expect(messages(searchText(), 'a'.repeat(101))).toEqual(['Must be at most 100 characters']);
+  });
+
+  it('takes its own maximum', () => {
+    expect(searchText(8).parse('Rice   5kg')).toBe('Rice 5kg');
+    expect(messages(searchText(7), 'Rice 5kg')).toEqual(['Must be at most 7 characters']);
+  });
+
+  it.each(['a\u0000b', '\u0000'])('rejects %j, which Postgres cannot compare', (value) => {
+    expect(messages(searchText(), value)).toEqual(['Must not contain a null character']);
+  });
+
+  it.each([5, null, ['rice', 'beans']])('rejects %j as not text', (value) => {
+    expect(messages(searchText(), value)).toEqual(['Must be text']);
+  });
+
+  it('reports a missing value as required when the caller does not make it optional', () => {
+    expect(messages(searchText(), undefined)).toEqual(['Required']);
+  });
+
+  it.each(['input', 'output'] as const)('stays a plain string in its %s JSON Schema', (io) => {
+    expect(z.toJSONSchema(searchText(), { io })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      minLength: 1,
+      maxLength: 100,
     });
   });
 });

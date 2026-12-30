@@ -130,6 +130,7 @@ describe('Auth (e2e)', () => {
           id: expect.any(String),
           name: 'Corner Shop',
           currency: 'NGN',
+          currencyDigits: 2,
           timezone: 'Africa/Lagos',
         },
       });

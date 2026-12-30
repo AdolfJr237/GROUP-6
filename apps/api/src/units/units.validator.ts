@@ -3,6 +3,7 @@ import {
   paginationQuery,
   queryBoolean,
   requiredText,
+  searchText,
   uniqueName,
 } from '../common/validation/index.js';
 
@@ -11,15 +12,16 @@ export const MAX_UNIT_ABBREVIATION_LENGTH = 10;
 const MAX_SEARCH_LENGTH = 100;
 
 const NAME_NOTE =
-  'Trimmed, with each run of spaces inside made one. Unique in your business ignoring case. A deactivated unit keeps its name.';
+  'Trimmed, with every run of whitespace inside (tabs and line breaks included) made one space, and accents stored composed (Unicode NFC). Unique in your business ignoring case. A deactivated unit keeps its name.';
 const ABBREVIATION_NOTE = 'The short form shown beside quantities, such as kg. Need not be unique.';
 
 export const listUnitsQuery = paginationQuery.extend({
   isActive: queryBoolean()
     .optional()
     .meta({ description: 'true for active units only, false for deactivated units only.' }),
-  search: requiredText(MAX_SEARCH_LENGTH).optional().meta({
-    description: 'Part of the name or the abbreviation, in any case.',
+  search: searchText(MAX_SEARCH_LENGTH).optional().meta({
+    description:
+      'Part of the name or the abbreviation, in any case. Tidied like a name first, so a double space or a decomposed accent still matches.',
   }),
 });
 

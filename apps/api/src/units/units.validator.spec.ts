@@ -19,6 +19,12 @@ describe('listUnitsQuery', () => {
     expect(listUnitsQuery.parse({ isActive: 'true' }).isActive).toBe(true);
   });
 
+  it('tidies the search like a name, so a double space or a decomposed accent still matches', () => {
+    expect(listUnitsQuery.parse({ search: ' cafe\u0301 \t  box\u0085' }).search).toBe(
+      'caf\u00e9 box',
+    );
+  });
+
   it('leaves out filters that were not sent', () => {
     expect(listUnitsQuery.parse({})).toEqual({ page: 1, limit: 20 });
   });
@@ -27,7 +33,9 @@ describe('listUnitsQuery', () => {
     [{ isActive: 'yes' }, 'isActive', 'Must be true or false'],
     [{ isActive: '' }, 'isActive', 'Must not be blank'],
     [{ search: '   ' }, 'search', 'Must not be blank'],
+    [{ search: '\u0085' }, 'search', 'Must not be blank'],
     [{ search: 'a'.repeat(101) }, 'search', 'Must be at most 100 characters'],
+    [{ search: ['kg', 'g'] }, 'search', 'Must be text'],
     [{ page: '0' }, 'page', 'Must be at least 1'],
     [{ limit: '101' }, 'limit', 'Must be at most 100'],
   ])('rejects %j', (query, path, message) => {

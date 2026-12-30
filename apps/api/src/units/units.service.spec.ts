@@ -174,34 +174,80 @@ describe('UnitsService', () => {
     });
   });
 
-  describe.each([
-    ['deactivate', false],
-    ['activate', true],
-  ] as const)('%s', (method, isActive) => {
-    it('writes only a unit of the business in the other state', async () => {
-      const { service, calls, verbs } = setUp({ update: [[unitRow(isActive)]] });
+  describe('deactivate', () => {
+    it('deactivates an active unit of the business, then finds no product using it, in one transaction', async () => {
+      const { service, calls, verbs } = setUp({ update: [[unitRow(false)]], select: [[]] });
 
-      const unit = await service[method](BUSINESS, UNIT);
+      const unit = await service.deactivate(BUSINESS, UNIT);
 
-      expect(unit).toMatchObject({ id: UNIT, isActive });
-      expect(verbs()).toEqual(['update']);
-      expect(calls[0]?.text).toContain(`where ((${SCOPED}) and "units"."is_active" = $5)`);
-      expect(calls[0]?.values).toEqual([isActive, expect.any(String), UNIT, BUSINESS, !isActive]);
+      expect(unit).toMatchObject({ id: UNIT, isActive: false });
+      expect(verbs()).toEqual(['begin', 'update', 'select', 'commit']);
+      expect(calls[1]?.text).toContain(`where ((${SCOPED}) and "units"."is_active" = $5)`);
+      expect(calls[1]?.values).toEqual([false, expect.any(String), UNIT, BUSINESS, true]);
+      expect(calls[2]?.text).toContain('from "products"');
+      expect(calls[2]?.text).toContain(
+        'where ("products"."business_id" = $1 and "products"."unit_id" = $2) limit $3',
+      );
+      expect(calls[2]?.values).toEqual([BUSINESS, UNIT, 1]);
     });
 
-    it('answers a unit already in that state as stored, read back within the business', async () => {
-      const { service, calls, verbs } = setUp({ select: [[unitRow(isActive)]] });
+    it('answers E_IN_USE and rolls the change back when a product uses the unit', async () => {
+      const { service, verbs } = setUp({ update: [[unitRow(false)]], select: [[[1]]] });
 
-      const unit = await service[method](BUSINESS, UNIT);
+      const error = await failure(service.deactivate(BUSINESS, UNIT));
+
+      expect(error).toBeInstanceOf(AppException);
+      expect(error).toMatchObject({ code: 'E_IN_USE', status: 409 });
+      expect(verbs()).toEqual(['begin', 'update', 'select', 'rollback']);
+    });
+
+    it('answers a unit already deactivated as stored, without looking at products', async () => {
+      const { service, calls, verbs } = setUp({ select: [[unitRow(false)]] });
+
+      const unit = await service.deactivate(BUSINESS, UNIT);
 
       expect(unit).toEqual({
         id: UNIT,
         name: 'Bottle',
         abbreviation: 'btl',
-        isActive,
+        isActive: false,
         createdAt: CREATED,
         updatedAt: UPDATED,
       });
+      expect(verbs()).toEqual(['begin', 'update', 'select', 'commit']);
+      expect(calls[2]?.text).toContain('from "units"');
+      expect(calls[2]?.text).toContain('where ("units"."id" = $1 and "units"."business_id" = $2)');
+      expect(calls[2]?.values).toEqual([UNIT, BUSINESS]);
+    });
+
+    it('answers E_NOT_FOUND for a unit outside the business', async () => {
+      const { service, verbs } = setUp({});
+
+      await expect(service.deactivate(BUSINESS, UNIT)).rejects.toMatchObject({
+        code: 'E_NOT_FOUND',
+      });
+      expect(verbs()).toEqual(['begin', 'update', 'select', 'rollback']);
+    });
+  });
+
+  describe('activate', () => {
+    it('writes only a deactivated unit of the business, with no product check', async () => {
+      const { service, calls, verbs } = setUp({ update: [[unitRow(true)]] });
+
+      const unit = await service.activate(BUSINESS, UNIT);
+
+      expect(unit).toMatchObject({ id: UNIT, isActive: true });
+      expect(verbs()).toEqual(['update']);
+      expect(calls[0]?.text).toContain(`where ((${SCOPED}) and "units"."is_active" = $5)`);
+      expect(calls[0]?.values).toEqual([true, expect.any(String), UNIT, BUSINESS, false]);
+    });
+
+    it('answers a unit already active as stored, read back within the business', async () => {
+      const { service, calls, verbs } = setUp({ select: [[unitRow(true)]] });
+
+      const unit = await service.activate(BUSINESS, UNIT);
+
+      expect(unit).toMatchObject({ id: UNIT, isActive: true });
       expect(verbs()).toEqual(['update', 'select']);
       expect(calls[1]?.text).toContain('where ("units"."id" = $1 and "units"."business_id" = $2)');
       expect(calls[1]?.values).toEqual([UNIT, BUSINESS]);
@@ -210,7 +256,7 @@ describe('UnitsService', () => {
     it('answers E_NOT_FOUND for a unit outside the business', async () => {
       const { service } = setUp({});
 
-      await expect(service[method](BUSINESS, UNIT)).rejects.toMatchObject({
+      await expect(service.activate(BUSINESS, UNIT)).rejects.toMatchObject({
         code: 'E_NOT_FOUND',
       });
     });

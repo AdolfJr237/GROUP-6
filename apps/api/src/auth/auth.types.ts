@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { currencyDigitsField } from '../common/currency/index.js';
 import { USER_ROLES } from '../database/schema/index.js';
 
 // The __Host- prefix makes browsers refuse the cookie from any other site or subdomain.
@@ -43,6 +44,7 @@ export const authBusinessResponse = z
     currency: z.string().length(3).meta({
       description: 'ISO 4217 code, fixed at sign up. Every amount is in its minor units.',
     }),
+    currencyDigits: currencyDigitsField(),
     timezone: z.string().meta({ description: 'IANA time zone. "Today" means today in this zone.' }),
   })
   .meta({ id: 'AuthBusiness' });

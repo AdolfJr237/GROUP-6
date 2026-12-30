@@ -64,6 +64,10 @@ const PHONE_INVALID: ErrorExample = {
   code: 'E_VALIDATION',
   details: [{ field: 'phone', message: 'Must contain only digits, spaces and + ( ) -' }],
 };
+const PHONE_NO_DIGIT: ErrorExample = {
+  code: 'E_VALIDATION',
+  details: [{ field: 'phone', message: 'Must contain at least one digit' }],
+};
 const EMAIL_INVALID: ErrorExample = {
   code: 'E_VALIDATION',
   details: [{ field: 'email', message: 'Must be an email address' }],
@@ -76,7 +80,7 @@ const LEAD_TIME_TOO_LONG: ErrorExample = {
 const SCOPE_NOTE =
   "A supplier of another business answers 404, the same as an id that doesn't exist.";
 const NAME_RULE =
-  'Names are trimmed, with each run of spaces inside made one, and are unique in your business ignoring case. A deactivated supplier keeps its name, so a name already taken answers 409 E_NAME_TAKEN. Emails may repeat.';
+  'Names are trimmed, with every run of whitespace inside (tabs and line breaks included) made one space, and accents stored composed (Unicode NFC). They are unique in your business ignoring case. A deactivated supplier keeps its name, so a name already taken answers 409 E_NAME_TAKEN. Emails may repeat.';
 
 @ApiTags('suppliers')
 @ApiBearerAuth()
@@ -88,7 +92,7 @@ export class SuppliersController {
   @ApiOperation({
     summary: "List the business's suppliers",
     description:
-      'Answers a page of the suppliers in your business, deactivated ones included, ordered by name ignoring case and then id. Filter by isActive, or by search, which matches part of the name, the contact name or the email in any case. Every role may call it.',
+      'Answers a page of the suppliers in your business, deactivated ones included, ordered by name ignoring case and then id. Filter by isActive, or by search, which matches part of the name, the contact name or the email in any case after tidying it like a name. Every role may call it.',
   })
   @ApiPaginatedResponse({
     description: 'A page of suppliers, with the total that match the filters.',
@@ -118,6 +122,7 @@ export class SuppliersController {
     'E_UNAUTHENTICATED',
     NAME_BLANK,
     PHONE_INVALID,
+    PHONE_NO_DIGIT,
     EMAIL_INVALID,
     LEAD_TIME_TOO_LONG,
     'E_NAME_TAKEN',

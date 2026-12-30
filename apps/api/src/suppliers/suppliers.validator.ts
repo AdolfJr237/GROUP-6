@@ -6,7 +6,7 @@ import {
   paginationQuery,
   queryBoolean,
   requiredOr,
-  requiredText,
+  searchText,
   uniqueName,
 } from '../common/validation/index.js';
 import {
@@ -21,13 +21,16 @@ const MAX_ADDRESS_LENGTH = 500;
 const MAX_NOTES_LENGTH = 1000;
 
 const PHONE_CHARACTERS = /^[0-9 +()-]*$/;
+const DIGIT = /[0-9]/;
 const PHONE_MESSAGE = 'Must contain only digits, spaces and + ( ) -';
+const PHONE_DIGIT_MESSAGE = 'Must contain at least one digit';
 const EMAIL_MESSAGE = 'Must be an email address';
 
 const NAME_NOTE =
-  'Trimmed, with each run of spaces inside made one. Unique in your business ignoring case. A deactivated supplier keeps its name.';
+  'Trimmed, with every run of whitespace inside (tabs and line breaks included) made one space, and accents stored composed (Unicode NFC). Unique in your business ignoring case. A deactivated supplier keeps its name.';
 const CONTACT_NAME_NOTE = 'The person to ask for. Trimmed; "" means none.';
-const PHONE_NOTE = 'Digits, spaces and + ( ) - only. Trimmed; "" means none.';
+const PHONE_NOTE =
+  'Digits, spaces and + ( ) - only, with at least one digit. Trimmed; "" means none.';
 const EMAIL_NOTE =
   'An email address, trimmed and lowercased, or "" for none. Need not be unique: two suppliers may share one.';
 const ADDRESS_NOTE = 'Postal or street address. Trimmed; "" means none.';
@@ -35,7 +38,9 @@ const LEAD_TIME_NOTE = `Usual days from placing an order to receiving it, a whol
 const NOTES_NOTE = 'Free text for the team. Trimmed; "" means none.';
 
 function supplierPhone() {
-  return optionalText(MAX_PHONE_LENGTH).regex(PHONE_CHARACTERS, PHONE_MESSAGE);
+  return optionalText(MAX_PHONE_LENGTH)
+    .regex(PHONE_CHARACTERS, { message: PHONE_MESSAGE, abort: true })
+    .refine((value) => value === '' || DIGIT.test(value), PHONE_DIGIT_MESSAGE);
 }
 
 // One string schema rather than a union with "", so Swagger shows a plain string and a bad value gets one message.
@@ -59,8 +64,9 @@ export const listSuppliersQuery = paginationQuery.extend({
   isActive: queryBoolean()
     .optional()
     .meta({ description: 'true for active suppliers only, false for deactivated suppliers only.' }),
-  search: requiredText(MAX_SEARCH_LENGTH).optional().meta({
-    description: 'Part of the name, the contact name or the email, in any case.',
+  search: searchText(MAX_SEARCH_LENGTH).optional().meta({
+    description:
+      'Part of the name, the contact name or the email, in any case. Tidied like a name first, so a double space or a decomposed accent still matches a name.',
   }),
 });
 

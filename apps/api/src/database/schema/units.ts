@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, pgTable, text, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { businesses } from './businesses.js';
 import { primaryId, timestamps } from './columns.js';
 
@@ -17,5 +17,7 @@ export const units = pgTable(
   },
   (table) => [
     uniqueIndex('units_business_id_name_unique').on(table.businessId, sql`lower(${table.name})`),
+    // Lets products reference a unit together with its business.
+    unique('units_business_id_id_unique').on(table.businessId, table.id),
   ],
 );

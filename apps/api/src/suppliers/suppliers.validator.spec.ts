@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import { createSupplierBody, listSuppliersQuery, updateSupplierBody } from './index.js';
 
 const PHONE_MESSAGE = 'Must contain only digits, spaces and + ( ) -';
+const PHONE_DIGIT_MESSAGE = 'Must contain at least one digit';
 const EMAIL_MESSAGE = 'Must be an email address';
 const BUSINESS = '0190f1a2-7b3c-7d4e-8f50-123456789abd';
 
@@ -37,6 +38,9 @@ const REJECTED: [Record<string, unknown>, string, string][] = [
   [{ phone: '0801.555.0100' }, 'phone', PHONE_MESSAGE],
   [{ phone: '0801\t555' }, 'phone', PHONE_MESSAGE],
   [{ phone: '١٢' }, 'phone', PHONE_MESSAGE],
+  [{ phone: '()' }, 'phone', PHONE_DIGIT_MESSAGE],
+  [{ phone: ' + ( ) - ' }, 'phone', PHONE_DIGIT_MESSAGE],
+  [{ phone: '+' }, 'phone', PHONE_DIGIT_MESSAGE],
   [{ phone: 801 }, 'phone', 'Must be text'],
   [{ phone: null }, 'phone', 'Must be text'],
   [{ email: 'not-an-email' }, 'email', EMAIL_MESSAGE],
@@ -81,6 +85,12 @@ describe('listSuppliersQuery', () => {
     expect(listSuppliersQuery.parse({ isActive: 'true' }).isActive).toBe(true);
   });
 
+  it('tidies the search like a name, so a double space or a decomposed accent still matches', () => {
+    expect(listSuppliersQuery.parse({ search: ' cafe\u0301 \t  foods\u0085' }).search).toBe(
+      'caf\u00e9 foods',
+    );
+  });
+
   it('leaves out filters that were not sent', () => {
     expect(listSuppliersQuery.parse({})).toEqual({ page: 1, limit: 20 });
   });
@@ -90,7 +100,9 @@ describe('listSuppliersQuery', () => {
     [{ isActive: '' }, 'isActive', 'Must not be blank'],
     [{ isActive: ['true', 'false'] }, 'isActive', 'Must be a single value'],
     [{ search: '   ' }, 'search', 'Must not be blank'],
+    [{ search: '\u0085' }, 'search', 'Must not be blank'],
     [{ search: 'a'.repeat(101) }, 'search', 'Must be at most 100 characters'],
+    [{ search: ['acme', 'bolu'] }, 'search', 'Must be text'],
     [{ page: '0' }, 'page', 'Must be at least 1'],
     [{ limit: '101' }, 'limit', 'Must be at most 100'],
     [{ limit: '' }, 'limit', 'Must not be blank'],
@@ -149,6 +161,11 @@ describe('createSupplierBody', () => {
     expect(createSupplierBody.parse(LONGEST)).toEqual(LONGEST);
     const name = `${'n'.repeat(60)}     ${'n'.repeat(59)}`;
     expect(createSupplierBody.parse({ name }).name).toHaveLength(120);
+  });
+
+  it('accepts a phone with a single digit among the other characters', () => {
+    expect(createSupplierBody.parse({ name: 'Acme Foods', phone: ' (0) ' }).phone).toBe('(0)');
+    expect(createSupplierBody.parse({ name: 'Acme Foods', phone: '+1' }).phone).toBe('+1');
   });
 
   it('takes "" or spaces as no value for every optional text field', () => {

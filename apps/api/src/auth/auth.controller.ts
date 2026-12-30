@@ -43,6 +43,7 @@ const BUSINESS_EXAMPLE = {
   id: '0190f1a2-7b3c-7d4e-8f50-123456789abd',
   name: 'Corner Shop',
   currency: 'NGN',
+  currencyDigits: 2,
   timezone: 'Africa/Lagos',
 };
 const ACCESS_TOKEN_EXAMPLE: AccessToken = {

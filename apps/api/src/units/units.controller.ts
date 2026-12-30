@@ -58,7 +58,7 @@ const NAME_BLANK: ErrorExample = {
 
 const SCOPE_NOTE = "A unit of another business answers 404, the same as an id that doesn't exist.";
 const NAME_RULE =
-  'Names are trimmed, with each run of spaces inside made one, and are unique in your business ignoring case. A deactivated unit keeps its name, so a name already taken answers 409 E_NAME_TAKEN. Abbreviations may repeat.';
+  'Names are trimmed, with every run of whitespace inside (tabs and line breaks included) made one space, and accents stored composed (Unicode NFC). They are unique in your business ignoring case. A deactivated unit keeps its name, so a name already taken answers 409 E_NAME_TAKEN. Abbreviations are only trimmed, and may repeat.';
 
 @ApiTags('units')
 @ApiBearerAuth()
@@ -70,7 +70,7 @@ export class UnitsController {
   @ApiOperation({
     summary: "List the business's units",
     description:
-      'Answers a page of the units of measure in your business, deactivated ones included, ordered by name ignoring case and then id. Filter by isActive, or by search, which matches part of the name or the abbreviation in any case. Every role may call it.',
+      'Answers a page of the units of measure in your business, deactivated ones included, ordered by name ignoring case and then id. Filter by isActive, or by search, which matches part of the name or the abbreviation in any case after tidying it like a name. Every role may call it.',
   })
   @ApiPaginatedResponse({
     description: 'A page of units, with the total that match the filters.',
@@ -159,6 +159,7 @@ export class UnitsController {
     summary: 'Deactivate a unit',
     description: [
       'Owner and Manager only. The unit stays in lists and readable by id with isActive false, and keeps its name.',
+      'While any product, active or deactivated, uses the unit it cannot be deactivated: 409 E_IN_USE, and nothing changes. Move those products to another unit first.',
       'Deactivating a unit that is already deactivated changes nothing and answers 200 with the unit.',
       SCOPE_NOTE,
     ].join(' '),
@@ -172,7 +173,7 @@ export class UnitsController {
       updatedAt: '2026-12-30T11:00:00.000Z',
     } satisfies Unit,
   })
-  @ApiErrorResponses('E_UNAUTHENTICATED', 'E_NOT_FOUND', ID_INVALID)
+  @ApiErrorResponses('E_UNAUTHENTICATED', 'E_NOT_FOUND', 'E_IN_USE', ID_INVALID)
   deactivate(
     @CurrentUser() principal: Principal,
     @Param('id', { schema: uuid() }) id: string,

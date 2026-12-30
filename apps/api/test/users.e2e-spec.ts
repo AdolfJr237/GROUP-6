@@ -54,7 +54,7 @@ describe('Users (e2e)', () => {
   const metaOf = (res: { body: unknown }) => (res.body as Paginated<User>).meta;
 
   describe('GET /api/users', () => {
-    it("answers the business's users ordered by full name, then id, as stored", async () => {
+    it("answers the business's users ordered by full name, as stored", async () => {
       const owner = await signUpOwner('Ada Owner');
       const chidi = await add(owner.business.id, { role: 'staff', fullName: 'Chidi Eze' });
       const bola = await add(owner.business.id, {
@@ -94,7 +94,7 @@ describe('Users (e2e)', () => {
       expect(res.body).not.toHaveProperty('data.0.passwordHash');
     });
 
-    it('sorts a full name typed in lowercase among the capitalised ones, then by id', async () => {
+    it('sorts a full name typed in lowercase among the capitalised ones', async () => {
       const owner = await signUpOwner('Ada Owner');
       const chidi = await add(owner.business.id, { role: 'staff', fullName: 'Chidi Eze' });
       const bola = await add(owner.business.id, { role: 'staff', fullName: 'bola ade' });

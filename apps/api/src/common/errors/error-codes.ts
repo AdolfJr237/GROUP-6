@@ -11,6 +11,8 @@ export const ERROR_CODES = [
   'E_CONFLICT',
   'E_EMAIL_TAKEN',
   'E_NAME_TAKEN',
+  'E_SKU_TAKEN',
+  'E_IN_USE',
   'E_LAST_OWNER',
   'E_RATE_LIMITED',
   'E_INTERNAL',
@@ -30,6 +32,8 @@ export const ERROR_STATUS: Record<ErrorCode, HttpStatus> = {
   E_CONFLICT: HttpStatus.CONFLICT,
   E_EMAIL_TAKEN: HttpStatus.CONFLICT,
   E_NAME_TAKEN: HttpStatus.CONFLICT,
+  E_SKU_TAKEN: HttpStatus.CONFLICT,
+  E_IN_USE: HttpStatus.CONFLICT,
   E_LAST_OWNER: HttpStatus.CONFLICT,
   E_RATE_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
   E_INTERNAL: HttpStatus.INTERNAL_SERVER_ERROR,
@@ -47,6 +51,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   E_CONFLICT: 'The request conflicts with the current data.',
   E_EMAIL_TAKEN: 'An account with this email already exists.',
   E_NAME_TAKEN: 'This name is already in use.',
+  E_SKU_TAKEN: 'This SKU is already used by another product.',
+  E_IN_USE: 'Products still use this record.',
   E_LAST_OWNER: 'The business must keep at least one active Owner.',
   E_RATE_LIMITED: 'Too many requests. Try again later.',
   E_INTERNAL: 'An unexpected error occurred.',
@@ -71,6 +77,10 @@ export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
     'Another account already uses this email. Emails are unique across every business.',
   E_NAME_TAKEN:
     'Another record of the same kind in your business already has this name, ignoring case. A deactivated record keeps its name, so activate it instead.',
+  E_SKU_TAKEN:
+    'Another product in your business already has this SKU, ignoring case. A deactivated product keeps its SKU, so activate it instead.',
+  E_IN_USE:
+    'Products still belong to this unit or category, active or deactivated, so it cannot be deactivated. Move them to another one first.',
   E_LAST_OWNER:
     'The change would leave the business with no active Owner. Make another user an active Owner first.',
   E_RATE_LIMITED: 'The caller sent too many requests in a short time.',

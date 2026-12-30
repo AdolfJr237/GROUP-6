@@ -1,0 +1,2 @@
+ALTER TABLE "suppliers" ADD CONSTRAINT "suppliers_business_id_id_unique" UNIQUE("business_id","id");--> statement-breakpoint
+ALTER TABLE "units" ADD CONSTRAINT "units_business_id_id_unique" UNIQUE("business_id","id");

@@ -44,7 +44,7 @@ Task 2 sets these up, and every later task follows them.
 
 * **Paths and keys:** every route is under `/api`, and JSON keys are camelCase.
 * **IDs:** UUID v7 from Postgres 18's `uuidv7()`. Every id a request carries, in the path, the body or the query, is validated and lowercased by the shared `uuid()` schema.
-* **Money:** an integer in the currency's minor units, stored as bigint. Each business has one currency (an ISO 4217 code), set at sign up. The API returns the same integer, so `unitPrice: 1250` means 12.50.
+* **Money:** an integer in the currency's minor units, stored as bigint. Each business has one currency (an ISO 4217 code), set at sign up. The API returns the same integer, so `unitPrice: 1250` means 12.50. The business carries `currencyDigits`, the ISO 4217 exponent from 0 to 4, and clients divide every amount by 10 to that power rather than take the decimals from the browser's Intl data.
 * **Quantities:** integers.
 * **Dates:** date only values such as expiry dates use `YYYY-MM-DD`. Date times are ISO 8601 in UTC. "Today" means today in the business's timezone.
 * **Missing values:** missing text or dates come back as `""`, and numbers are never empty. Swagger examples contain no `null`.
@@ -66,7 +66,7 @@ Task 2 sets these up, and every later task follows them.
   * The `businessId` comes only from the token.
   * Every query filters by it in the same SQL statement.
   * Another business's record answers 404, never 403.
-* **Deactivation:** products, suppliers, users and units are deactivated, never deleted.
+* **Deactivation:** products, categories, suppliers, users and units are deactivated, never deleted.
 * **Stock:**
   * `stock_movements` is an append only ledger, and batches hold the remaining quantity.
   * Sales take stock from the batch that expires first (FEFO).
@@ -234,25 +234,28 @@ Task 2 sets these up, and every later task follows them.
 **Goal:** add, view, update and deactivate products.
 
 **Deliverables:**
-* Categories: list, create, update, deactivate. Names are unique within a business, ignoring case, and are tidied with `uniqueName()` before they are stored and compared, as unit names are. A clash answers 409 `E_NAME_TAKEN`, as units do.
-* Products:
-  * Fields: SKU (unique within a business), name, description, category, unit, selling price, cost price, preferred supplier, lead time days (overrides the supplier's), tracks expiry, shelf life days, reorder level and active flag.
-  * The list filters by search (name or SKU), category, supplier, active and low stock.
-  * Each product shows `onHand`, summed in SQL.
-  * Products can be deactivated and activated.
-* Carried over from the Task 5 and Task 6 reviews:
-  * The units Swagger notes on names describe the whole rule: any whitespace collapsed, and accents stored composed (NFC).
-  * Unit and supplier search is tidied the same way as names, so a pasted double space or a decomposed accent still matches.
-  * The users list test title stops claiming it proves the order by id.
-  * `requiredText()` and `optionalText()` treat U+0085 as space, since `String.prototype.trim()` keeps it, so a value made only of it counts as blank.
-  * A supplier phone number must contain at least one digit, so values such as `()` are refused.
-  * Each list reads its page and its total in one statement or one read only transaction, so the two agree during concurrent writes.
-  * The service specs for units and suppliers check behaviour rather than Drizzle's exact SQL text, so a Drizzle upgrade does not break them.
+* Categories: `GET /categories`, `GET /categories/:id`, `POST /categories`, `PATCH /categories/:id`, `POST /categories/:id/deactivate` and `POST /categories/:id/activate`. Every role reads them, and the Owner and Managers change them.
+  * Names are unique within a business, ignoring case, and are tidied with `uniqueName()` before they are stored and compared, as unit names are. A clash answers 409 `E_NAME_TAKEN`, as units do.
+  * The list filters by active and search, and sorts by name ignoring case.
+* Products: `GET /products`, `GET /products/:id`, `POST /products`, `PATCH /products/:id`, `POST /products/:id/deactivate` and `POST /products/:id/activate`. Every role reads them, and the Owner and Managers change them. Deactivate and activate can be repeated.
+  * Fields: SKU (required, at most 64 characters, unique within a business ignoring case), name (names may repeat), description, category, unit, selling price, cost price, preferred supplier, lead time days, tracks expiry, shelf life days (0 to 3650, 0 when not set), reorder level and active flag.
+  * Prices are integers in the currency's minor units, from 0 to `Number.MAX_SAFE_INTEGER`.
+  * Lead time days is optional. Left out, the product follows its preferred supplier's lead time, or 7 days without a supplier. The response gives the lead time in force and `leadTimeSource` (`product`, `supplier` or `default`), and a PATCH with `leadTimeDays: null` follows the supplier again.
+  * The category, unit and preferred supplier must be active records of the caller's business, or the request answers 422 on that field. No category or no supplier is `""` in requests and responses, never null.
+  * Each product shows its category, unit and supplier names, read in one query.
+  * The list filters by search (name or SKU), category, supplier and active, and sorts by name ignoring case.
+* `currencyDigits`, the ISO 4217 exponent of the business's currency, on the business in sign up, login, `me` and `GET /api/business`, from a static table of ISO 4217 list one.
+* `searchText()` for every list search (units, suppliers, categories and products), tidied the same way as names, so a pasted double space or a decomposed accent still matches. `requiredText()` and `optionalText()` treat U+0085 as space when they trim.
+* A supplier phone number must contain at least one digit, so values such as `()` are refused.
+* `E_SKU_TAKEN` and `E_IN_USE` (409).
+* Migrations 0008 to 0010: categories, the unique constraints on units and suppliers that the composite foreign keys need, and products.
 
 **Done when:**
-* A duplicate SKU answers 409.
-* A unit that products use cannot be deactivated (409), checked in the same transaction as the deactivate.
+* A duplicate SKU answers 409 `E_SKU_TAKEN`, and a deactivated product keeps its SKU.
+* A unit or a category that any product uses, active or deactivated, cannot be deactivated (409 `E_IN_USE`). The check runs in the same transaction as the deactivate, and product writes lock what they reference with `FOR SHARE`.
+* A product cannot point at another business's unit, category or supplier: the API answers 422, and composite foreign keys refuse it in the database too.
 * An inactive product cannot be sold or ordered. Tasks 10 and 11 enforce this, and their tests prove it.
+* The "Done means" checklist passes.
 
 ### Task 8. Batches and receiving stock (FR-03, FR-05)
 
@@ -270,11 +273,20 @@ Task 2 sets these up, and every later task follows them.
 * `GET /batches`, filtered by product, supplier, expiring within N days, expired, and in stock.
 * `GET /batches/:id`.
 * `GET /stock`, which shows `onHand`, the nearest expiry and the stock value at cost for each product.
+* Each product in `GET /products` and `GET /products/:id` shows `onHand`, summed in SQL.
+* The products list filters by low stock: `onHand` at or below the reorder level.
 * The receiving service is reusable, because Task 11 calls it.
+* Carried over from the Task 7 review:
+  * Sign up accepts only currencies that have a row in the ISO 4217 digits table, so a newer Node listing a new code cannot create a business that then answers 500.
+  * Product names, supplier contact names and unit abbreviations are tidied like search terms (whitespace collapsed, NFC), so a search for the exact phrase always finds them.
+  * The products Swagger text uses `DEFAULT_LEAD_TIME_DAYS` instead of a written 7.
+  * A real pool race test proves the `FOR SHARE` rule: a product saved while its unit or category is being deactivated ends with a 422 or a 409, never a product on an inactive record.
+  * Notes for the web app: a product PATCH should send only changed fields, because resending a supplier that was deactivated since answers 422; and a PATCH to an unknown product with a bad reference answers 422 before 404.
 
 **Done when:**
 * The batch and the movement are written together or not at all.
 * The expiry rules hold.
+* A product's unit cannot change once it has stock.
 
 ### Task 9. Stock adjustments and movement history (FR-03)
 
@@ -392,6 +404,9 @@ Task 2 sets these up, and every later task follows them.
   * recommendations stored by NestJS, with approval creating a draft purchase order
 * **AI assistant:** read only tools backed by these endpoints (FR-13, NFR-12).
 * **Security:** step up authentication for sensitive Owner actions. The API asks for the caller's current password before it creates, promotes or activates an Owner, deactivates or demotes an Owner, or resets a password, so a stolen Owner access token alone cannot add an Owner or remove one. Two smaller items from the Task 5 review: a cap on how many units, and later categories, one business can create, and a decision on names made only of invisible characters such as U+200B, which are accepted today.
+* **From the Task 5 and Task 6 reviews:**
+  * Each list reads its page and its total in one statement or one read only transaction, so the two agree during concurrent writes.
+  * The service specs for units and suppliers check behaviour rather than Drizzle's exact SQL text, so a Drizzle upgrade does not break them.
 * **Before production (owner: bastion):** drizzle-orm 0.45.4 sends `BEGIN` outside the try/finally that releases a node-postgres connection (`node-postgres/session.js`), so a transaction whose `BEGIN` itself fails never returns its connection to the pool. Choose a guarded wrapper or an upgrade that fixes it; an upgrade needs the founder's approval.
 * **Further features:**
   * email notifications through the existing SMTP setup

@@ -1,5 +1,14 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, integer, pgTable, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  check,
+  integer,
+  pgTable,
+  text,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { businesses } from './businesses.js';
 import { primaryId, timestamps } from './columns.js';
 
@@ -29,6 +38,8 @@ export const suppliers = pgTable(
       table.businessId,
       sql`lower(${table.name})`,
     ),
+    // Lets products reference a supplier together with its business.
+    unique('suppliers_business_id_id_unique').on(table.businessId, table.id),
     check(
       'suppliers_lead_time_days_range',
       sql`lead_time_days between ${MIN_LEAD_TIME_DAYS} and ${MAX_LEAD_TIME_DAYS}`.inlineParams(),

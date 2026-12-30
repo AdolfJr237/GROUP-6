@@ -66,10 +66,22 @@ export function intRange({ min, max }: { min: number; max: number }) {
     .max(max, tooBig);
 }
 
+// \s and String.prototype.trim() both miss U+0085, the next line character.
+const SPACE = /[\s\u0085]/;
+
+// A loop rather than a regex anchored at the end, which backtracks on long runs of inner spaces.
+function trimSpace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && SPACE.test(value.charAt(start))) start += 1;
+  while (end > start && SPACE.test(value.charAt(end - 1))) end -= 1;
+  return value.slice(start, end);
+}
+
 export function requiredText(maxLength = 255) {
   return z
     .string({ error: requiredOr('Must be text') })
-    .trim()
+    .overwrite(trimSpace)
     .min(1, 'Must not be blank')
     .max(maxLength, `Must be at most ${maxLength} characters`)
     .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
@@ -79,14 +91,12 @@ export function requiredText(maxLength = 255) {
 export function optionalText(maxLength = 255) {
   return z
     .string({ error: requiredOr('Must be text') })
-    .trim()
+    .overwrite(trimSpace)
     .max(maxLength, `Must be at most ${maxLength} characters`)
     .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
 }
 
-// Two names that look the same must compare the same, so composed characters and spacing are tidied first.
-// \s misses U+0085, the next line character.
-export function uniqueName(maxLength = 255) {
+function tidiedText(maxLength: number) {
   return z
     .string({ error: requiredOr('Must be text') })
     .normalize('NFC')
@@ -94,6 +104,16 @@ export function uniqueName(maxLength = 255) {
     .min(1, 'Must not be blank')
     .max(maxLength, `Must be at most ${maxLength} characters`)
     .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
+}
+
+// Two names that look the same must compare the same, so composed characters and spacing are tidied first.
+export function uniqueName(maxLength = 255) {
+  return tidiedText(maxLength);
+}
+
+// Tidied like a stored name, so a search typed with a double space or a decomposed accent still matches.
+export function searchText(maxLength = 100) {
+  return tidiedText(maxLength);
 }
 
 // Query values are strings and z.coerce.number() turns "" into 0, so blanks fail first.

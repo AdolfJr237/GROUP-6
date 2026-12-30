@@ -6,7 +6,7 @@ import { type Paginated, pageOffset, toPaginated } from '../common/pagination/in
 import { isUniqueViolation } from '../database/database-errors.js';
 import type { Database } from '../database/database.types.js';
 import { escapeLike } from '../database/escape-like.js';
-import { units } from '../database/schema/index.js';
+import { products, units } from '../database/schema/index.js';
 import type { CreateUnitBody, ListUnitsQuery, Unit, UpdateUnitBody } from './index.js';
 import { toUnit, type UnitRow, unitColumns } from './unit-row.js';
 
@@ -37,7 +37,7 @@ export class UnitsService {
   }
 
   async get(businessId: string, id: string): Promise<Unit> {
-    return toUnit(await this.find(businessId, id));
+    return toUnit(await this.find(this.db, businessId, id));
   }
 
   async create(businessId: string, payload: CreateUnitBody): Promise<Unit> {
@@ -67,22 +67,37 @@ export class UnitsService {
     return toUnit(unit);
   }
 
+  // The update locks the row before the check, so a product saved meanwhile is seen or refused.
   async deactivate(businessId: string, id: string): Promise<Unit> {
-    return this.setActive(businessId, id, false);
-  }
-
-  async activate(businessId: string, id: string): Promise<Unit> {
-    return this.setActive(businessId, id, true);
+    return this.db.transaction(async (tx) => {
+      const [changed] = await tx
+        .update(units)
+        .set({ isActive: false })
+        .where(and(this.scoped(businessId, id), eq(units.isActive, true)))
+        .returning(unitColumns);
+      if (!changed) {
+        return toUnit(await this.find(tx, businessId, id));
+      }
+      const [used] = await tx
+        .select({ used: sql<number>`1` })
+        .from(products)
+        .where(and(eq(products.businessId, businessId), eq(products.unitId, id)))
+        .limit(1);
+      if (used) {
+        throw new AppException('E_IN_USE');
+      }
+      return toUnit(changed);
+    });
   }
 
   // Only a unit in the other state is written, so a repeated call answers the unit as stored.
-  private async setActive(businessId: string, id: string, isActive: boolean): Promise<Unit> {
+  async activate(businessId: string, id: string): Promise<Unit> {
     const [changed] = await this.db
       .update(units)
-      .set({ isActive })
-      .where(and(this.scoped(businessId, id), eq(units.isActive, !isActive)))
+      .set({ isActive: true })
+      .where(and(this.scoped(businessId, id), eq(units.isActive, false)))
       .returning(unitColumns);
-    return toUnit(changed ?? (await this.find(businessId, id)));
+    return toUnit(changed ?? (await this.find(this.db, businessId, id)));
   }
 
   // The unique index decides, so a duplicate and a race for the same name answer the same.
@@ -102,11 +117,12 @@ export class UnitsService {
     return and(eq(units.id, id), eq(units.businessId, businessId));
   }
 
-  private async find(businessId: string, id: string): Promise<UnitRow> {
-    const [found] = await this.db
-      .select(unitColumns)
-      .from(units)
-      .where(this.scoped(businessId, id));
+  private async find(
+    db: Pick<Database, 'select'>,
+    businessId: string,
+    id: string,
+  ): Promise<UnitRow> {
+    const [found] = await db.select(unitColumns).from(units).where(this.scoped(businessId, id));
     if (!found) {
       throw new AppException('E_NOT_FOUND');
     }

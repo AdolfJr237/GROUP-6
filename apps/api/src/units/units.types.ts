@@ -4,7 +4,8 @@ export const unitResponse = z
   .object({
     id: z.uuid().meta({ description: 'The unit id.' }),
     name: z.string().meta({
-      description: 'Unique in the business ignoring case. A deactivated unit keeps its name.',
+      description:
+        'Unique in the business ignoring case. Stored tidied: whitespace collapsed and accents composed (NFC). A deactivated unit keeps its name.',
     }),
     abbreviation: z.string().meta({ description: 'The short form shown beside quantities.' }),
     isActive: z.boolean().meta({ description: 'false once deactivated.' }),

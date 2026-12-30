@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PasswordHasher, TokenService } from '@nestjs/authentication';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { and, eq, sql } from 'drizzle-orm';
+import { currencyDigits } from '../common/currency/index.js';
 import { AppException } from '../common/errors/index.js';
 import { nonNegativeInt, uuid } from '../common/validation/index.js';
 import { isUniqueViolation } from '../database/database-errors.js';
@@ -40,10 +41,16 @@ const businessColumns = {
   timezone: businesses.timezone,
 };
 
+type BusinessRow = Omit<AuthBusiness, 'currencyDigits'>;
+
 interface Account {
   user: AuthUser;
-  business: AuthBusiness;
+  business: BusinessRow;
   credentialsVersion: number;
+}
+
+function toAuthBusiness({ id, name, currency, timezone }: BusinessRow): AuthBusiness {
+  return { id, name, currency, currencyDigits: currencyDigits(currency), timezone };
 }
 
 const uuidSchema = uuid();
@@ -133,7 +140,7 @@ export class AuthService {
     if (!found) {
       throw new AppException('E_UNAUTHENTICATED');
     }
-    return found;
+    return { user: found.user, business: toAuthBusiness(found.business) };
   }
 
   async changePassword(
@@ -248,7 +255,7 @@ export class AuthService {
       businessId: business.id,
       credentialsVersion,
     });
-    return { body: { ...body, user, business }, refreshToken };
+    return { body: { ...body, user, business: toAuthBusiness(business) }, refreshToken };
   }
 
   private async issue(
