@@ -305,3 +305,35 @@ describe('currencyCode and timeZone', () => {
     ]);
   });
 });
+
+describe('currencyCode when the runtime lists other currencies', () => {
+  const supportedValuesOf = Intl.supportedValuesOf.bind(Intl);
+
+  // The list is read once when the module loads, so each case loads it again over a changed Intl.
+  async function currencyCodeOver(currencies: (listed: string[]) => string[]) {
+    vi.spyOn(Intl, 'supportedValuesOf').mockImplementation((key) =>
+      key === 'currency' ? currencies(supportedValuesOf('currency')) : supportedValuesOf(key),
+    );
+    vi.resetModules();
+    const validator = await import('./auth.validator.js');
+    return validator.currencyCode();
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('rejects a code that a newer Intl lists before the ISO 4217 digits table has it', async () => {
+    const schema = await currencyCodeOver((listed) => [...listed, 'XYZ']);
+
+    expect(messages(schema, 'XYZ')).toEqual(['Must be an ISO 4217 currency code, such as USD']);
+    expect(schema.parse('NGN')).toBe('NGN');
+  });
+
+  it('rejects a code in the digits table that Intl does not list', async () => {
+    const schema = await currencyCodeOver((listed) => listed.filter((code) => code !== 'EUR'));
+
+    expect(messages(schema, 'EUR')).toEqual(['Must be an ISO 4217 currency code, such as USD']);
+    expect(schema.parse('USD')).toBe('USD');
+  });
+});

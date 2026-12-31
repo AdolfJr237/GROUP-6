@@ -58,6 +58,9 @@ export const productResponse = z
     reorderLevel: z.int().min(0).meta({
       description: 'Stock at or below this many units counts as low.',
     }),
+    onHand: z.int().min(0).meta({
+      description: "The quantity left across all the product's batches, in its unit; 0 when none.",
+    }),
     isActive: z.boolean().meta({ description: 'false once deactivated.' }),
     createdAt: z.iso.datetime().meta({ description: 'When the product was created, in UTC.' }),
     updatedAt: z.iso.datetime().meta({ description: 'When the product last changed, in UTC.' }),

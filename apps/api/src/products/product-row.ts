@@ -5,9 +5,11 @@ import {
   suppliers,
   units,
 } from '../database/schema/index.js';
+import { onHand } from '../stock/stock-levels.js';
 import type { LeadTimeSource, Product } from './index.js';
 
-// Read with the unit joined and the category and supplier left joined, each on the product's business.
+// Read with the unit joined and the category and supplier left joined, each on the product's business,
+// and onHand summed from the product's batches in the same statement.
 export const productColumns = {
   id: products.id,
   sku: products.sku,
@@ -27,6 +29,7 @@ export const productColumns = {
   tracksExpiry: products.tracksExpiry,
   shelfLifeDays: products.shelfLifeDays,
   reorderLevel: products.reorderLevel,
+  onHand,
   isActive: products.isActive,
   createdAt: products.createdAt,
   updatedAt: products.updatedAt,
@@ -51,6 +54,7 @@ export interface ProductRow {
   tracksExpiry: boolean;
   shelfLifeDays: number;
   reorderLevel: number;
+  onHand: number;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -87,6 +91,7 @@ export function toProduct(row: ProductRow): Product {
     tracksExpiry: row.tracksExpiry,
     shelfLifeDays: row.shelfLifeDays,
     reorderLevel: row.reorderLevel,
+    onHand: row.onHand,
     isActive: row.isActive,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

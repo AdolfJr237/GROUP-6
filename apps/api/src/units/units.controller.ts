@@ -58,7 +58,7 @@ const NAME_BLANK: ErrorExample = {
 
 const SCOPE_NOTE = "A unit of another business answers 404, the same as an id that doesn't exist.";
 const NAME_RULE =
-  'Names are trimmed, with every run of whitespace inside (tabs and line breaks included) made one space, and accents stored composed (Unicode NFC). They are unique in your business ignoring case. A deactivated unit keeps its name, so a name already taken answers 409 E_NAME_TAKEN. Abbreviations are only trimmed, and may repeat.';
+  'Names are trimmed, with every run of whitespace inside (tabs and line breaks included) made one space, and accents stored composed (Unicode NFC). They are unique in your business ignoring case. A deactivated unit keeps its name, so a name already taken answers 409 E_NAME_TAKEN. Abbreviations are tidied like names (NFC, every run of whitespace inside made one space, trimmed), and may repeat across units.';
 
 @ApiTags('units')
 @ApiBearerAuth()

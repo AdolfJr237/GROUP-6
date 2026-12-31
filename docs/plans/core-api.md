@@ -262,31 +262,34 @@ Task 2 sets these up, and every later task follows them.
 **Goal:** stock arrives in batches with expiry dates.
 
 **Deliverables:**
-* `POST /stock/receipts`, which records:
-  * the product, the quantity and the unit cost
-  * the batch code, generated when it is absent
-  * the received date
-  * the expiry date, required when the product tracks expiry
-  * the supplier
+* `POST /stock/receipts`, for every role, answers 201 with the batch. It records:
+  * the product, which must be an active product of the business, and the quantity, a whole number from 1
+  * the unit cost, which defaults to the product's cost price
+  * the batch code, optional. Left out, one is generated, such as `B-20261231-7KQ2`. Codes are unique per product ignoring case, and a code already used answers 409 `E_BATCH_CODE_TAKEN`.
+  * the received date, which defaults to today in the business's time zone and cannot be in the future
+  * the expiry date, required when the product tracks expiry unless the product has a shelf life, which then gives the received date plus the shelf life. It is on or after the received date, and a product that does not track expiry must not send one.
+  * the supplier, optional. Left out, it is the product's preferred supplier when that supplier is active, and `""` means none. A supplier sent must be an active supplier of the business.
 
-  It creates a batch and a RECEIPT movement in one transaction.
-* `GET /batches`, filtered by product, supplier, expiring within N days, expired, and in stock.
+  It reads the product and the supplier with `FOR SHARE` and creates the batch and a `receipt` movement in one transaction.
+* `GET /batches`, for every role, filtered by product, supplier, in stock, expired and expiring within N days, ordered by expiry date with undated batches last, then received date.
 * `GET /batches/:id`.
-* `GET /stock`, which shows `onHand`, the nearest expiry and the stock value at cost for each product.
-* Each product in `GET /products` and `GET /products/:id` shows `onHand`, summed in SQL.
-* The products list filters by low stock: `onHand` at or below the reorder level.
-* The receiving service is reusable, because Task 11 calls it.
-* Carried over from the Task 7 review:
-  * Sign up accepts only currencies that have a row in the ISO 4217 digits table, so a newer Node listing a new code cannot create a business that then answers 500.
-  * Product names, supplier contact names and unit abbreviations are tidied like search terms (whitespace collapsed, NFC), so a search for the exact phrase always finds them.
-  * The products Swagger text uses `DEFAULT_LEAD_TIME_DAYS` instead of a written 7.
-  * A real pool race test proves the `FOR SHARE` rule: a product saved while its unit or category is being deactivated ends with a 422 or a 409, never a product on an inactive record.
-  * Notes for the web app: a product PATCH should send only changed fields, because resending a supplier that was deactivated since answers 422; and a PATCH to an unknown product with a bad reference answers 422 before 404.
+* `GET /stock`, for every role, which shows `onHand`, the nearest expiry among batches with stock left, the stock value at cost and the low stock flag for each product. It filters by search, category, active and low stock.
+* Each product in `GET /products` and `GET /products/:id` shows `onHand`, summed in SQL. The products list filters by low stock: `onHand` at or below the reorder level.
+* A product's unit cannot change once it has any batch: 409 `E_PRODUCT_HAS_STOCK`. Sending the current unit is not a change.
+* The receiving service is exported and takes an optional transaction, because Task 11 calls it.
+* Sign up accepts only currencies that Intl lists and that have a row in the ISO 4217 digits table, so a newer Node listing a new code cannot create a business that then answers 500.
+* Product names, supplier contact names and unit abbreviations are tidied like names (whitespace collapsed, NFC) with `tidyText()` and `optionalTidyText()`, so a search for the exact phrase always finds them.
+* The products Swagger text uses `DEFAULT_LEAD_TIME_DAYS` instead of a written 7.
+* `E_BATCH_CODE_TAKEN` and `E_PRODUCT_HAS_STOCK` (409).
+* Migrations 0011 to 0013: the unique constraint on products that the composite foreign keys need, `batches`, and `stock_movements` with its type enum (`receipt`, `adjustment`, `sale`).
+
+**Notes for the web app:** a product PATCH should send only changed fields, because resending a supplier that was deactivated since answers 422; and a PATCH to an unknown product with a bad reference answers 422 before 404.
 
 **Done when:**
 * The batch and the movement are written together or not at all.
 * The expiry rules hold.
 * A product's unit cannot change once it has stock.
+* The "Done means" checklist passes.
 
 ### Task 9. Stock adjustments and movement history (FR-03)
 
@@ -295,6 +298,14 @@ Task 2 sets these up, and every later task follows them.
 **Deliverables:**
 * `POST /stock/adjustments` (Owner, Manager), which records a batch, a signed quantity, a reason (DAMAGED, EXPIRED, LOST, COUNT_CORRECTION or OTHER) and a note. It locks the batch and never lets stock go below zero.
 * `GET /stock/movements`, filtered by product, batch, type and date range, with pagination.
+
+**Carried over from the Task 8 review:**
+* Founder decision: should a receipt's movement take its `occurredAt` from the received date in the business's time zone? Today a receipt backdated to 30 November but entered on 1 December is dated 1 December in the ledger, so a date range filter would miss it.
+* Founder decision: can `tracksExpiry` change once a product has batches? Today it can, which leaves dated and undated batches mixed: undated stock sorts last for FEFO in Task 10, and dated stock still shows as expiring after tracking is turned off. Either lock it like the unit (409 `E_PRODUCT_HAS_STOCK`) or decide how Tasks 10 and 13 treat mixed batches.
+* Tighten the ledger keys in a new migration: `users` gains a `(business_id, id)` unique constraint and a movement's user becomes a composite key on `(business_id, user_id)`; `batches` gains a unique `(business_id, product_id, id)` and a movement's `(business_id, product_id, batch_id)` points at it, so a movement cannot name one product and another product's batch.
+* One e2e that proves the database itself refuses the bad cases: a batch with another business's product, a movement with another business's batch, an expiry before the received date (each inside a savepoint, expecting 23503 or 23514), and a receipt that fails on its movement leaving no batch behind.
+* DECISIONS.md says a receipt and a unit change at the same moment cannot both succeed. They can when the unit change commits first, and the receipt then counts in the new unit. Use the AGENTS.md wording.
+* The receipts Swagger examples repeat the service's 422 messages as written text. Export the messages beside `EXPIRY_MESSAGES` and use them in both places.
 
 **Done when:**
 * An adjustment below zero answers 409.
@@ -384,6 +395,8 @@ Task 2 sets these up, and every later task follows them.
 * `GET /analytics/top-products?from&to&limit&by=quantity|revenue`.
 * `GET /analytics/stock-by-category`.
 
+**Carried over from the Task 8 review:** the stock value is summed as `numeric` in Postgres but read with `Number`, so a total above 2^53 minor units comes back rounded and not a whole number. No real shop gets near it, but this task sums money across a whole business: either answer such totals as decimal strings or refuse a receipt that would push a product past the safe range.
+
 **Done when:** every number is proven against rows the test created, including a bucket that crosses midnight in the business's timezone.
 
 ### Task 15. Demo data seed (optional)
@@ -406,8 +419,9 @@ Task 2 sets these up, and every later task follows them.
 * **Security:** step up authentication for sensitive Owner actions. The API asks for the caller's current password before it creates, promotes or activates an Owner, deactivates or demotes an Owner, or resets a password, so a stolen Owner access token alone cannot add an Owner or remove one. Two smaller items from the Task 5 review: a cap on how many units, and later categories, one business can create, and a decision on names made only of invisible characters such as U+200B, which are accepted today.
 * **From the Task 5 and Task 6 reviews:**
   * Each list reads its page and its total in one statement or one read only transaction, so the two agree during concurrent writes.
-  * The service specs for units and suppliers check behaviour rather than Drizzle's exact SQL text, so a Drizzle upgrade does not break them.
-* **Before production (owner: bastion):** drizzle-orm 0.45.4 sends `BEGIN` outside the try/finally that releases a node-postgres connection (`node-postgres/session.js`), so a transaction whose `BEGIN` itself fails never returns its connection to the pool. Choose a guarded wrapper or an upgrade that fixes it; an upgrade needs the founder's approval.
+  * The service specs for units, suppliers, stock, batches and receiving check behaviour rather than Drizzle's exact SQL text, so a Drizzle upgrade does not break them.
+* **Dropped from Task 8 to keep testing light:** a real pool race test proving the `FOR SHARE` rule, that a product saved while its unit or category is being deactivated ends with a 422 or a 409, never a product on an inactive record.
+* **Before production (owner: bastion):** drizzle-orm 0.45.4 sends `BEGIN` outside the try/finally that releases a node-postgres connection (`node-postgres/session.js`), so a transaction whose `BEGIN` itself fails never returns its connection to the pool. Choose a guarded wrapper or an upgrade that fixes it; an upgrade needs the founder's approval. Also make `stock_movements` append only in the database, with a trigger or by revoking UPDATE and DELETE from the app's role, instead of by convention alone.
 * **Further features:**
   * email notifications through the existing SMTP setup
   * sale voids and returns

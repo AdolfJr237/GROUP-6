@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { currencyDigits } from '../common/currency/index.js';
 import { requiredOr, requiredText } from '../common/validation/index.js';
 
 export const MIN_PASSWORD_LENGTH = 12;
@@ -7,28 +8,16 @@ const MAX_PASSWORD_BYTES = 4096;
 export const MAX_EMAIL_LENGTH = 254;
 export const MAX_NAME_LENGTH = 120;
 
-// Intl still lists these, but ISO 4217 has withdrawn them, and a business's currency never changes.
-const WITHDRAWN_CURRENCIES = ['ANG', 'BGN', 'CUC', 'HRK', 'SLL', 'ZWL'];
-// ISO 4217 gives these no minor unit, and money is stored in integer minor units.
-const NO_MINOR_UNIT_CURRENCIES = [
-  'XAG',
-  'XAU',
-  'XBA',
-  'XBB',
-  'XBC',
-  'XBD',
-  'XDR',
-  'XPD',
-  'XPT',
-  'XSU',
-  'XTS',
-  'XUA',
-  'XXX',
-];
-const REFUSED_CURRENCIES = new Set([...WITHDRAWN_CURRENCIES, ...NO_MINOR_UNIT_CURRENCIES]);
-const CURRENCIES = new Set(
-  Intl.supportedValuesOf('currency').filter((code) => !REFUSED_CURRENCIES.has(code)),
-);
+// The digits table leaves out withdrawn codes and codes with no minor unit, which Intl may still list.
+function hasMinorUnit(code: string): boolean {
+  try {
+    currencyDigits(code);
+    return true;
+  } catch {
+    return false;
+  }
+}
+const CURRENCIES = new Set(Intl.supportedValuesOf('currency').filter(hasMinorUnit));
 // Current IANA names that Node lists only under an older one, such as Asia/Calcutta.
 export const CURRENT_TIME_ZONE_NAMES = [
   'Africa/Asmara',

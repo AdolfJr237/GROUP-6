@@ -297,6 +297,24 @@ describe('Units (e2e)', () => {
       expect((await getUnit(owner.accessToken, created.id).expect(200)).body).toEqual(created);
     });
 
+    it.each([
+      [' k \t g ', 'k g'],
+      ['k\u0085g', 'k g'],
+      ['cafe\u0301', 'caf\u00e9'],
+    ])(
+      'stores the abbreviation %j as %j, and finds it by that exact phrase',
+      async (abbreviation, tidied) => {
+        const owner = await signUpOwner();
+
+        const created = await addUnit(owner.accessToken, 'Crate', abbreviation);
+
+        expect(created.abbreviation).toBe(tidied);
+        expect(created).toEqual(await storedUnit(created.id));
+        const found = await list(owner.accessToken, { search: tidied }).expect(200);
+        expect(unitsOf(found)).toEqual([created]);
+      },
+    );
+
     it('lets an abbreviation repeat', async () => {
       const owner = await signUpOwner();
 
@@ -408,14 +426,14 @@ describe('Units (e2e)', () => {
 
       const res = await updateUnit(owner.accessToken, bottle.id, {
         name: ' Glass \t  Bottle ',
-        abbreviation: ' gb ',
+        abbreviation: ' g \n b ',
       }).expect(200);
 
       const updated = res.body as Unit;
       expect(updated).toEqual({
         ...bottle,
         name: 'Glass Bottle',
-        abbreviation: 'gb',
+        abbreviation: 'g b',
         updatedAt: expect.stringMatching(ISO_DATE_TIME),
       });
       expect(updated.updatedAt).not.toBe(bottle.updatedAt);
@@ -794,7 +812,9 @@ describe('Units (e2e)', () => {
       [{ name: '   ' }, 'name', 'Must not be blank'],
       [{ name: 'n'.repeat(51) }, 'name', 'Must be at most 50 characters'],
       [{ abbreviation: '' }, 'abbreviation', 'Must not be blank'],
+      [{ abbreviation: '\u0085' }, 'abbreviation', 'Must not be blank'],
       [{ abbreviation: 'a'.repeat(11) }, 'abbreviation', 'Must be at most 10 characters'],
+      [{ abbreviation: 'k\u0000g' }, 'abbreviation', 'Must not contain a null character'],
       [{ isActive: false }, 'isActive', 'Unknown field'],
       [{ businessId: UNKNOWN_ID }, 'businessId', 'Unknown field'],
     ])('answers 422 for the create body change %j', async (change, field, message) => {

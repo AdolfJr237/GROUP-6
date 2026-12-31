@@ -8,6 +8,7 @@ import {
   integer,
   pgTable,
   text,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -48,6 +49,8 @@ export const products = pgTable(
   },
   (table) => [
     uniqueIndex('products_business_id_sku_unique').on(table.businessId, sql`lower(${table.sku})`),
+    // Lets batches and stock movements reference a product together with its business.
+    unique('products_business_id_id_unique').on(table.businessId, table.id),
     // Each reference carries the business id, so the database refuses another business's record.
     foreignKey({
       name: 'products_business_id_unit_id_units_fk',

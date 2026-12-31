@@ -12,7 +12,9 @@ export const ERROR_CODES = [
   'E_EMAIL_TAKEN',
   'E_NAME_TAKEN',
   'E_SKU_TAKEN',
+  'E_BATCH_CODE_TAKEN',
   'E_IN_USE',
+  'E_PRODUCT_HAS_STOCK',
   'E_LAST_OWNER',
   'E_RATE_LIMITED',
   'E_INTERNAL',
@@ -33,7 +35,9 @@ export const ERROR_STATUS: Record<ErrorCode, HttpStatus> = {
   E_EMAIL_TAKEN: HttpStatus.CONFLICT,
   E_NAME_TAKEN: HttpStatus.CONFLICT,
   E_SKU_TAKEN: HttpStatus.CONFLICT,
+  E_BATCH_CODE_TAKEN: HttpStatus.CONFLICT,
   E_IN_USE: HttpStatus.CONFLICT,
+  E_PRODUCT_HAS_STOCK: HttpStatus.CONFLICT,
   E_LAST_OWNER: HttpStatus.CONFLICT,
   E_RATE_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
   E_INTERNAL: HttpStatus.INTERNAL_SERVER_ERROR,
@@ -52,7 +56,9 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   E_EMAIL_TAKEN: 'An account with this email already exists.',
   E_NAME_TAKEN: 'This name is already in use.',
   E_SKU_TAKEN: 'This SKU is already used by another product.',
+  E_BATCH_CODE_TAKEN: 'This batch code is already used for this product.',
   E_IN_USE: 'Products still use this record.',
+  E_PRODUCT_HAS_STOCK: 'This product already has stock, so its unit cannot change.',
   E_LAST_OWNER: 'The business must keep at least one active Owner.',
   E_RATE_LIMITED: 'Too many requests. Try again later.',
   E_INTERNAL: 'An unexpected error occurred.',
@@ -79,8 +85,12 @@ export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
     'Another record of the same kind in your business already has this name, ignoring case. A deactivated record keeps its name, so activate it instead.',
   E_SKU_TAKEN:
     'Another product in your business already has this SKU, ignoring case. A deactivated product keeps its SKU, so activate it instead.',
+  E_BATCH_CODE_TAKEN:
+    'Another batch of this product already has this batch code, ignoring case. Send another code, or leave it out to have one generated.',
   E_IN_USE:
     'Products still belong to this unit or category, active or deactivated, so it cannot be deactivated. Move them to another one first.',
+  E_PRODUCT_HAS_STOCK:
+    'The product has at least one batch, even one with nothing left, and those quantities were counted in its current unit, so the unit cannot change.',
   E_LAST_OWNER:
     'The change would leave the business with no active Owner. Make another user an active Owner first.',
   E_RATE_LIMITED: 'The caller sent too many requests in a short time.',

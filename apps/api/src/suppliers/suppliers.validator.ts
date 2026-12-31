@@ -3,6 +3,7 @@ import { MAX_EMAIL_LENGTH, MAX_NAME_LENGTH } from '../auth/index.js';
 import {
   intRange,
   optionalText,
+  optionalTidyText,
   paginationQuery,
   queryBoolean,
   requiredOr,
@@ -28,7 +29,8 @@ const EMAIL_MESSAGE = 'Must be an email address';
 
 const NAME_NOTE =
   'Trimmed, with every run of whitespace inside (tabs and line breaks included) made one space, and accents stored composed (Unicode NFC). Unique in your business ignoring case. A deactivated supplier keeps its name.';
-const CONTACT_NAME_NOTE = 'The person to ask for. Trimmed; "" means none.';
+const CONTACT_NAME_NOTE =
+  'The person to ask for. Accents stored composed (NFC), any run of whitespace made one space, then trimmed; "" means none.';
 const PHONE_NOTE =
   'Digits, spaces and + ( ) - only, with at least one digit. Trimmed; "" means none.';
 const EMAIL_NOTE =
@@ -73,7 +75,9 @@ export const listSuppliersQuery = paginationQuery.extend({
 export const createSupplierBody = z
   .strictObject({
     name: uniqueName(MAX_NAME_LENGTH).meta({ description: NAME_NOTE }),
-    contactName: optionalText(MAX_NAME_LENGTH).default('').meta({ description: CONTACT_NAME_NOTE }),
+    contactName: optionalTidyText(MAX_NAME_LENGTH)
+      .default('')
+      .meta({ description: CONTACT_NAME_NOTE }),
     phone: supplierPhone().default('').meta({ description: PHONE_NOTE }),
     email: supplierEmail().default('').meta({ description: EMAIL_NOTE }),
     address: optionalText(MAX_ADDRESS_LENGTH).default('').meta({ description: ADDRESS_NOTE }),
@@ -98,7 +102,9 @@ export const createSupplierBody = z
 export const updateSupplierBody = z
   .strictObject({
     name: uniqueName(MAX_NAME_LENGTH).optional().meta({ description: NAME_NOTE }),
-    contactName: optionalText(MAX_NAME_LENGTH).optional().meta({ description: CONTACT_NAME_NOTE }),
+    contactName: optionalTidyText(MAX_NAME_LENGTH)
+      .optional()
+      .meta({ description: CONTACT_NAME_NOTE }),
     phone: supplierPhone().optional().meta({ description: PHONE_NOTE }),
     email: supplierEmail().optional().meta({ description: EMAIL_NOTE }),
     address: optionalText(MAX_ADDRESS_LENGTH).optional().meta({ description: ADDRESS_NOTE }),

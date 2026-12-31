@@ -1,0 +1,1 @@
+ALTER TABLE "products" ADD CONSTRAINT "products_business_id_id_unique" UNIQUE("business_id","id");

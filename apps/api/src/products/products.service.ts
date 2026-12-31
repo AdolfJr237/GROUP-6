@@ -6,7 +6,8 @@ import { type Paginated, pageOffset, toPaginated } from '../common/pagination/in
 import { isUniqueViolation } from '../database/database-errors.js';
 import type { Database, Transaction } from '../database/database.types.js';
 import { escapeLike } from '../database/escape-like.js';
-import { categories, products, suppliers, units } from '../database/schema/index.js';
+import { batches, categories, products, suppliers, units } from '../database/schema/index.js';
+import { lowStockFilter } from '../stock/stock-levels.js';
 import type { CreateProductBody, ListProductsQuery, Product, UpdateProductBody } from './index.js';
 import { productColumns, toProduct } from './product-row.js';
 
@@ -45,6 +46,7 @@ export class ProductsService {
       payload.supplierId === undefined
         ? undefined
         : eq(products.preferredSupplierId, payload.supplierId),
+      lowStockFilter(payload.lowStock),
       pattern === undefined
         ? undefined
         : or(ilike(products.name, pattern), ilike(products.sku, pattern)),
@@ -118,10 +120,14 @@ export class ProductsService {
             reorderLevel: payload.reorderLevel,
           })
           .where(this.scoped(businessId, id))
-          .returning({ id: products.id }),
+          // Postgres 18's old is the row this update replaced, read under its lock, so no write slips between.
+          .returning({ id: products.id, previousUnitId: sql<string>`old.unit_id` }),
       );
       if (!updated) {
         throw new AppException('E_NOT_FOUND');
+      }
+      if (payload.unitId !== undefined && payload.unitId !== updated.previousUnitId) {
+        await this.assertNoBatches(tx, businessId, id);
       }
       return this.find(tx, businessId, updated.id);
     });
@@ -164,6 +170,19 @@ export class ProductsService {
     }
     if (details.length > 0) {
       throw new AppException('E_VALIDATION', { details });
+    }
+  }
+
+  // After the update's lock, which a receipt's FOR SHARE waits on: a batch saved meanwhile is seen here,
+  // or its receipt waits and reads the new unit.
+  private async assertNoBatches(tx: Transaction, businessId: string, id: string): Promise<void> {
+    const [batch] = await tx
+      .select({ found: sql<number>`1` })
+      .from(batches)
+      .where(and(eq(batches.businessId, businessId), eq(batches.productId, id)))
+      .limit(1);
+    if (batch) {
+      throw new AppException('E_PRODUCT_HAS_STOCK');
     }
   }
 

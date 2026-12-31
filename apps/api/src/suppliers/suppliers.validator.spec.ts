@@ -130,7 +130,7 @@ describe('createSupplierBody', () => {
     });
   });
 
-  it('trims every text field and lowercases the email', () => {
+  it('trims every text field, tidies the contact name and lowercases the email', () => {
     expect(
       createSupplierBody.parse({
         name: ' Acme   Foods ',
@@ -143,7 +143,7 @@ describe('createSupplierBody', () => {
       }),
     ).toEqual({
       name: 'Acme Foods',
-      contactName: 'Ada  Obi',
+      contactName: 'Ada Obi',
       phone: '+234 (801) 555-0100',
       email: 'orders@acme.example',
       address: '12 Marina Road, Lagos',
@@ -155,6 +155,23 @@ describe('createSupplierBody', () => {
   it('tidies the name, composing accents and making each run of spaces one', () => {
     expect(createSupplierBody.parse({ name: 'Café \t Supplies' }).name).toBe('Café Supplies');
     expect(createSupplierBody.parse({ name: 'Acme\u0085Foods' }).name).toBe('Acme Foods');
+  });
+
+  it.each([
+    [' Ada \t\n Obi ', 'Ada Obi'],
+    ['Ada\u0085Obi', 'Ada Obi'],
+    ['Adé Obi', 'Adé Obi'],
+    ['\u0085 \t', ''],
+  ])('tidies the contact name %j to %j', (contactName, tidied) => {
+    expect(createSupplierBody.parse({ name: 'Acme Foods', contactName }).contactName).toBe(tidied);
+    expect(updateSupplierBody.parse({ contactName }).contactName).toBe(tidied);
+  });
+
+  it('counts the contact name after tidying', () => {
+    const contactName = `${'c'.repeat(60)}     ${'c'.repeat(59)}`;
+    expect(createSupplierBody.parse({ name: 'Acme Foods', contactName }).contactName).toHaveLength(
+      120,
+    );
   });
 
   it('accepts every field at its longest, and counts the name after tidying', () => {

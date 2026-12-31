@@ -6,11 +6,13 @@ import {
   MAX_PAGE,
   nonNegativeInt,
   optionalText,
+  optionalTidyText,
   paginationQuery,
   queryBoolean,
   queryInt,
   requiredText,
   searchText,
+  tidyText,
   uniqueName,
   uuid,
 } from './schemas.js';
@@ -259,6 +261,124 @@ describe('requiredText', () => {
   it('rejects a value that is not text and reports a missing one as required', () => {
     expect(messages(requiredText(), 5)).toEqual(['Must be text']);
     expect(messages(requiredText(), undefined)).toEqual(['Required']);
+  });
+});
+
+describe('tidyText', () => {
+  it('composes a decomposed accent, so both spellings of Café are stored the same', () => {
+    expect(tidyText().parse('Cafe\u0301 Latte')).toBe('Caf\u00e9 Latte');
+    expect(tidyText().parse('Caf\u00e9 Latte')).toBe('Caf\u00e9 Latte');
+  });
+
+  it.each([
+    ' Rice   5kg ',
+    'Rice\t5kg',
+    'Rice\n\n5kg',
+    '\u00a0Rice\u3000\n 5kg\u2028',
+    'Rice\u00855kg',
+    '\u0085Rice\u0085\u00855kg\u0085',
+  ])('turns %j into "Rice 5kg"', (value) => {
+    expect(tidyText().parse(value)).toBe('Rice 5kg');
+  });
+
+  it.each(['', '   ', '\t\n', '\u00a0\u3000\u2003', '\u0085', '\u0085 \u0085'])(
+    'rejects %j, which is blank once tidied',
+    (value) => {
+      expect(messages(tidyText(), value)).toEqual(['Must not be blank']);
+    },
+  );
+
+  it('counts the length after tidying', () => {
+    expect(tidyText(8).parse('  Rice    5kg ')).toBe('Rice 5kg');
+    expect(tidyText(4).parse('Cafe\u0301')).toBe('Caf\u00e9');
+    expect(messages(tidyText(7), 'Rice 5kg')).toEqual(['Must be at most 7 characters']);
+  });
+
+  it('allows 255 characters by default', () => {
+    expect(tidyText().parse('a'.repeat(255))).toBe('a'.repeat(255));
+    expect(messages(tidyText(), 'a'.repeat(256))).toEqual(['Must be at most 255 characters']);
+  });
+
+  it('tidies a value with a long run of inner spaces', () => {
+    expect(tidyText().parse(`a${' '.repeat(200_000)}b`)).toBe('a b');
+  });
+
+  it.each(['a\u0000b', '\u0000', 'Rice\u0000'])(
+    'rejects %j, which Postgres cannot store',
+    (value) => {
+      expect(messages(tidyText(), value)).toEqual(['Must not contain a null character']);
+    },
+  );
+
+  it.each([5, null, true, ['Rice']])('rejects %j as not text', (value) => {
+    expect(messages(tidyText(), value)).toEqual(['Must be text']);
+  });
+
+  it('reports a missing value as required when the caller does not make it optional', () => {
+    expect(messages(tidyText(), undefined)).toEqual(['Required']);
+  });
+
+  it('tidies exactly as uniqueName does', () => {
+    const value = ' Cafe\u0301\u0085\u00a0 Latte ';
+    expect(tidyText().parse(value)).toBe(uniqueName().parse(value));
+  });
+
+  it.each(['input', 'output'] as const)('stays a plain string in its %s JSON Schema', (io) => {
+    expect(z.toJSONSchema(tidyText(120), { io })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      minLength: 1,
+      maxLength: 120,
+    });
+  });
+});
+
+describe('optionalTidyText', () => {
+  it('composes a decomposed accent', () => {
+    expect(optionalTidyText().parse('Rene\u0301e Obi')).toBe('Ren\u00e9e Obi');
+  });
+
+  it.each([' Ada   Obi ', 'Ada\tObi', 'Ada\n\nObi', '\u00a0Ada\u3000\n Obi\u2028', 'Ada\u0085Obi'])(
+    'turns %j into "Ada Obi"',
+    (value) => {
+      expect(optionalTidyText().parse(value)).toBe('Ada Obi');
+    },
+  );
+
+  it.each(['', '   ', '\t\n', '\u00a0\u3000\u2003', '\u0085', '\u0085 \u0085'])(
+    'keeps %j as an empty value',
+    (value) => {
+      expect(optionalTidyText().parse(value)).toBe('');
+    },
+  );
+
+  it('counts the length after tidying', () => {
+    expect(optionalTidyText(7).parse('  Ada    Obi ')).toBe('Ada Obi');
+    expect(optionalTidyText(4).parse('Rene\u0301')).toBe('Ren\u00e9');
+    expect(messages(optionalTidyText(6), 'Ada Obi')).toEqual(['Must be at most 6 characters']);
+  });
+
+  it.each(['a\u0000b', '\u0000', 'Ada\u0000'])(
+    'rejects %j, which Postgres cannot store',
+    (value) => {
+      expect(messages(optionalTidyText(), value)).toEqual(['Must not contain a null character']);
+    },
+  );
+
+  it.each([5, null, true, ['Ada']])('rejects %j as not text', (value) => {
+    expect(messages(optionalTidyText(), value)).toEqual(['Must be text']);
+  });
+
+  it('reports a missing value as required when the caller does not make it optional', () => {
+    expect(messages(optionalTidyText(), undefined)).toEqual(['Required']);
+  });
+
+  it.each(['input', 'output'] as const)('stays a plain string in its %s JSON Schema', (io) => {
+    expect(z.toJSONSchema(optionalTidyText(120), { io })).toEqual({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'string',
+      maxLength: 120,
+    });
   });
 });
 

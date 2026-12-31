@@ -35,6 +35,7 @@ const REJECTED: [Record<string, unknown>, string, string][] = [
   [{ sku: null }, 'sku', 'Must be text'],
   [{ name: '' }, 'name', 'Must not be blank'],
   [{ name: '   ' }, 'name', 'Must not be blank'],
+  [{ name: '\u0085\t' }, 'name', 'Must not be blank'],
   [{ name: 'n'.repeat(121) }, 'name', 'Must be at most 120 characters'],
   [{ name: 'Rice\u0000' }, 'name', 'Must not contain a null character'],
   [{ name: null }, 'name', 'Must be text'],
@@ -101,6 +102,7 @@ describe('listProductsQuery', () => {
         categoryId: CATEGORY.toUpperCase(),
         supplierId: SUPPLIER,
         search: '  RICE \t  bag ',
+        lowStock: 'true',
       }),
     ).toEqual({
       page: 1,
@@ -109,8 +111,10 @@ describe('listProductsQuery', () => {
       categoryId: CATEGORY,
       supplierId: SUPPLIER,
       search: 'RICE bag',
+      lowStock: true,
     });
     expect(listProductsQuery.parse({ isActive: 'true' }).isActive).toBe(true);
+    expect(listProductsQuery.parse({ lowStock: 'false' }).lowStock).toBe(false);
   });
 
   it('composes a decomposed accent in the search, as stored SKUs are', () => {
@@ -131,6 +135,9 @@ describe('listProductsQuery', () => {
     [{ supplierId: '' }, 'supplierId', ID_MESSAGE],
     [{ search: '   ' }, 'search', 'Must not be blank'],
     [{ search: 'a'.repeat(101) }, 'search', 'Must be at most 100 characters'],
+    [{ lowStock: 'yes' }, 'lowStock', 'Must be true or false'],
+    [{ lowStock: '' }, 'lowStock', 'Must not be blank'],
+    [{ lowStock: ['true', 'false'] }, 'lowStock', 'Must be a single value'],
     [{ page: '0' }, 'page', 'Must be at least 1'],
     [{ limit: '101' }, 'limit', 'Must be at most 100'],
   ])('rejects %j', (query, path, message) => {
@@ -138,8 +145,8 @@ describe('listProductsQuery', () => {
   });
 
   it('stays strict after extending the pagination query', () => {
-    expect(unknownKeys(listProductsQuery, { lowStock: 'true' })).toEqual([
-      { code: 'unrecognized_keys', path: '', keys: ['lowStock'] },
+    expect(unknownKeys(listProductsQuery, { sort: 'name' })).toEqual([
+      { code: 'unrecognized_keys', path: '', keys: ['sort'] },
     ]);
   });
 });
@@ -159,15 +166,22 @@ describe('createProductBody', () => {
     expect(createProductBody.parse(REQUIRED)).not.toHaveProperty('leadTimeDays');
   });
 
-  it('tidies the SKU like a name, and only trims the name and description', () => {
+  it('tidies the SKU and the name, and only trims the description', () => {
     expect(
       createProductBody.parse({
         ...REQUIRED,
         sku: ' ndl \t chk\u008570 ',
-        name: ' Instant  Noodles ',
-        description: '\n Carton of 40. ',
+        name: ' Instant  Noodles\u0085\n Chicken ',
+        description: '\n Carton  of 40. ',
       }),
-    ).toMatchObject({ sku: 'ndl chk 70', name: 'Instant  Noodles', description: 'Carton of 40.' });
+    ).toMatchObject({
+      sku: 'ndl chk 70',
+      name: 'Instant Noodles Chicken',
+      description: 'Carton  of 40.',
+    });
+    expect(createProductBody.parse({ ...REQUIRED, name: 'Cafe\u0301 Latte' }).name).toBe(
+      'Caf\u00e9 Latte',
+    );
     expect(createProductBody.parse({ ...REQUIRED, sku: 'café' }).sku).toBe('café');
   });
 
@@ -254,11 +268,14 @@ describe('updateProductBody', () => {
     expect(updateProductBody.parse({ leadTimeDays: null })).toEqual({ leadTimeDays: null });
   });
 
-  it('tidies the SKU and lowercases the ids the same way as create', () => {
-    expect(updateProductBody.parse({ sku: ' ndl \n chk ', unitId: UNIT.toUpperCase() })).toEqual({
-      sku: 'ndl chk',
-      unitId: UNIT,
-    });
+  it('tidies the SKU and the name and lowercases the ids the same way as create', () => {
+    expect(
+      updateProductBody.parse({
+        sku: ' ndl \n chk ',
+        name: ' Palm \t Oil ',
+        unitId: UNIT.toUpperCase(),
+      }),
+    ).toEqual({ sku: 'ndl chk', name: 'Palm Oil', unitId: UNIT });
   });
 
   it('rejects an empty body', () => {

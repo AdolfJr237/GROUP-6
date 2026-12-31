@@ -9,6 +9,7 @@ const BUSINESS = '0190f1a2-7b3c-7d4e-8f50-123456789abd';
 const PRODUCT = '0190f1a2-7b3c-7d4e-8f50-123456789ad1';
 const CATEGORY = '0190f1a2-7b3c-7d4e-8f50-123456789ac5';
 const UNIT = '0190f1a2-7b3c-7d4e-8f50-123456789ab7';
+const OTHER_UNIT = '0190f1a2-7b3c-7d4e-8f50-123456789ab8';
 const SUPPLIER = '0190f1a2-7b3c-7d4e-8f50-123456789ac1';
 const CREATED = '2026-12-30T09:30:00.000Z';
 const UPDATED = '2026-12-30T10:15:00.000Z';
@@ -17,7 +18,7 @@ const CATEGORY_MESSAGE = 'Must be an active category of your business';
 const UNIT_MESSAGE = 'Must be an active unit of your business';
 const SUPPLIER_MESSAGE = 'Must be an active supplier of your business';
 
-// The joined row as Postgres answers it: bigint prices arrive as text.
+// The joined row as Postgres answers it: bigint prices and the summed onHand arrive as text.
 const STORED = {
   id: PRODUCT,
   sku: 'NDL-CHK-70',
@@ -37,6 +38,7 @@ const STORED = {
   tracksExpiry: true,
   shelfLifeDays: 180,
   reorderLevel: 20,
+  onHand: '12',
   isActive: true,
   createdAt: CREATED,
   updatedAt: UPDATED,
@@ -61,6 +63,7 @@ const PRODUCT_RESPONSE = {
   tracksExpiry: true,
   shelfLifeDays: 180,
   reorderLevel: 20,
+  onHand: 12,
   isActive: true,
   createdAt: CREATED,
   updatedAt: UPDATED,
@@ -84,6 +87,12 @@ const CREATE_BODY = {
 const productRow = (change: Partial<typeof STORED> = {}) => Object.values({ ...STORED, ...change });
 
 const found = (id: string) => [[id]];
+
+// The update answers the product id and, through Postgres 18's old, the unit it replaced.
+const updated = (previousUnitId = UNIT) => [[PRODUCT, previousUnitId]];
+
+const ON_HAND =
+  /\(select coalesce\(sum\("batches"\."quantity_remaining"\), 0\) from "batches" where \("batches"\."business_id" = "products"\."business_id" and "batches"\."product_id" = "products"\."id"\)\)/;
 
 const uniqueViolation = (constraint: string) =>
   Object.assign(new Error('duplicate key value violates unique constraint'), {
@@ -143,6 +152,7 @@ describe('ProductsService', () => {
         categoryId: CATEGORY,
         supplierId: SUPPLIER,
         search: '50%_x\\',
+        lowStock: true,
       });
 
       expect(page).toEqual({ data: [PRODUCT_RESPONSE], meta: { page: 2, limit: 5, total: 8 } });
@@ -152,6 +162,27 @@ describe('ProductsService', () => {
       const [rows, count] = ofVerb('select');
       expect(rows?.values).toEqual([...filters, 5, 5]);
       expect(count?.values).toEqual(filters);
+      const lowStock = new RegExp(`\\(${ON_HAND.source} <= "products"\\."reorder_level"\\)`);
+      expect(rows?.text).toMatch(lowStock);
+      expect(count?.text).toMatch(lowStock);
+    });
+
+    it('sums onHand in the same statement as the page, and filters lowStock false as above the reorder level', async () => {
+      const { service, ofVerb } = setUp({
+        select: [[productRow({ onHand: '0' })], [{ count: '1' }]],
+      });
+
+      const page = await service.list(BUSINESS, { page: 1, limit: 20, lowStock: false });
+
+      expect(page.data).toEqual([{ ...PRODUCT_RESPONSE, onHand: 0 }]);
+      const [rows, count] = ofVerb('select');
+      expect(rows?.text).toMatch(
+        new RegExp(`^select .*${ON_HAND.source}, "products"\\."is_active"`),
+      );
+      const above = new RegExp(`not \\(${ON_HAND.source} <= "products"\\."reorder_level"\\)`);
+      expect(rows?.text).toMatch(above);
+      expect(count?.text).toMatch(above);
+      expect(count?.values).toEqual([BUSINESS]);
     });
 
     it('filters by the business alone when no filter is sent', async () => {
@@ -331,7 +362,7 @@ describe('ProductsService', () => {
     it('checks only the references sent, clears with "" and null, and reads back in one transaction', async () => {
       const { service, verbs, ofVerb } = setUp({
         select: [found(SUPPLIER), [productRow()]],
-        update: [found(PRODUCT)],
+        update: [updated()],
       });
 
       const product = await service.update(BUSINESS, PRODUCT, {
@@ -357,7 +388,7 @@ describe('ProductsService', () => {
     });
 
     it('checks no reference when none is sent', async () => {
-      const { service, verbs } = setUp({ select: [[productRow()]], update: [found(PRODUCT)] });
+      const { service, verbs } = setUp({ select: [[productRow()]], update: [updated()] });
 
       await service.update(BUSINESS, PRODUCT, { name: 'Noodles', reorderLevel: 0 });
 
@@ -371,6 +402,50 @@ describe('ProductsService', () => {
 
       expect(error).toMatchObject(invalid(['unitId', UNIT_MESSAGE]));
       expect(verbs()).toEqual(['begin', 'select', 'rollback']);
+    });
+
+    it('changes the unit of a product with no batch: checks batches after the update, in one transaction', async () => {
+      const { service, verbs, ofVerb } = setUp({
+        select: [found(OTHER_UNIT), [], [productRow({ unitId: OTHER_UNIT })]],
+        update: [updated(UNIT)],
+      });
+
+      const product = await service.update(BUSINESS, PRODUCT, { unitId: OTHER_UNIT });
+
+      expect(product).toEqual({ ...PRODUCT_RESPONSE, unitId: OTHER_UNIT });
+      expect(verbs()).toEqual(['begin', 'select', 'update', 'select', 'select', 'commit']);
+      const update = ofVerb('update')[0];
+      expect(update?.text).toMatch(/ returning "id", old\.unit_id$/);
+      expect(update?.values).toEqual([OTHER_UNIT, expect.any(String), PRODUCT, BUSINESS]);
+      const [, batch] = ofVerb('select');
+      expect(batch?.text).toMatch(/ from "batches" where /);
+      expect(batch?.values).toEqual([BUSINESS, PRODUCT, 1]);
+    });
+
+    it('answers 409 E_PRODUCT_HAS_STOCK for a new unit once the product has a batch, and rolls back', async () => {
+      const { service, verbs } = setUp({
+        select: [found(OTHER_UNIT), [[1]]],
+        update: [updated(UNIT)],
+      });
+
+      const error = await failure(
+        service.update(BUSINESS, PRODUCT, { unitId: OTHER_UNIT, name: 'Noodles' }),
+      );
+
+      expect(error).toBeInstanceOf(AppException);
+      expect(error).toMatchObject({ code: 'E_PRODUCT_HAS_STOCK', status: 409 });
+      expect(verbs()).toEqual(['begin', 'select', 'update', 'select', 'rollback']);
+    });
+
+    it('checks no batch when the unit sent is the one the product already has', async () => {
+      const { service, verbs } = setUp({
+        select: [found(UNIT), [productRow()]],
+        update: [updated(UNIT)],
+      });
+
+      await service.update(BUSINESS, PRODUCT, { unitId: UNIT });
+
+      expect(verbs()).toEqual(['begin', 'select', 'update', 'select', 'commit']);
     });
 
     it('answers E_NOT_FOUND for a product outside the business', async () => {

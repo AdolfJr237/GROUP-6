@@ -2,8 +2,8 @@ import { z } from 'zod';
 import {
   paginationQuery,
   queryBoolean,
-  requiredText,
   searchText,
+  tidyText,
   uniqueName,
 } from '../common/validation/index.js';
 
@@ -13,7 +13,8 @@ const MAX_SEARCH_LENGTH = 100;
 
 const NAME_NOTE =
   'Trimmed, with every run of whitespace inside (tabs and line breaks included) made one space, and accents stored composed (Unicode NFC). Unique in your business ignoring case. A deactivated unit keeps its name.';
-const ABBREVIATION_NOTE = 'The short form shown beside quantities, such as kg. Need not be unique.';
+const ABBREVIATION_NOTE =
+  'The short form shown beside quantities, such as kg. Tidied like a name (accents composed, any run of whitespace made one space, trimmed). Need not be unique.';
 
 export const listUnitsQuery = paginationQuery.extend({
   isActive: queryBoolean()
@@ -28,7 +29,7 @@ export const listUnitsQuery = paginationQuery.extend({
 export const createUnitBody = z
   .strictObject({
     name: uniqueName(MAX_UNIT_NAME_LENGTH).meta({ description: NAME_NOTE }),
-    abbreviation: requiredText(MAX_UNIT_ABBREVIATION_LENGTH).meta({
+    abbreviation: tidyText(MAX_UNIT_ABBREVIATION_LENGTH).meta({
       description: ABBREVIATION_NOTE,
     }),
   })
@@ -37,7 +38,7 @@ export const createUnitBody = z
 export const updateUnitBody = z
   .strictObject({
     name: uniqueName(MAX_UNIT_NAME_LENGTH).optional().meta({ description: NAME_NOTE }),
-    abbreviation: requiredText(MAX_UNIT_ABBREVIATION_LENGTH)
+    abbreviation: tidyText(MAX_UNIT_ABBREVIATION_LENGTH)
       .optional()
       .meta({ description: ABBREVIATION_NOTE }),
   })

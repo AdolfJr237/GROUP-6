@@ -343,6 +343,24 @@ describe('Suppliers (e2e)', () => {
       expect((await getSupplier(owner.accessToken, created.id).expect(200)).body).toEqual(created);
     });
 
+    it.each([
+      [' Ada \t  Obi ', 'Ada Obi'],
+      ['Ada\u0085Obi', 'Ada Obi'],
+      ['Ade\u0301 Obi', 'Ad\u00e9 Obi'],
+    ])(
+      'stores the contact name %j as %j, and finds it by that exact phrase',
+      async (contactName, tidied) => {
+        const owner = await signUpOwner();
+
+        const created = await addSupplier(owner.accessToken, 'Acme Foods', { contactName });
+
+        expect(created.contactName).toBe(tidied);
+        expect(created).toEqual(await storedSupplier(created.id));
+        const found = await list(owner.accessToken, { search: tidied }).expect(200);
+        expect(suppliersOf(found)).toEqual([created]);
+      },
+    );
+
     it('accepts every field at its limit, and reads it back', async () => {
       const owner = await signUpOwner();
       const longest = {
@@ -521,6 +539,22 @@ describe('Suppliers (e2e)', () => {
       expect(emailed.status).toBe(200);
       expect(emailed.body).toEqual(changed({ leadTimeDays: 0, email: 'buyer@acme.example' }));
       expect(await storedSupplier(acme.id)).toEqual(emailed.body);
+    });
+
+    it('tidies a changed contact name, and reads it back', async () => {
+      const owner = await signUpOwner();
+      const acme = await addSupplier(owner.accessToken, 'Acme Foods', { contactName: 'Ada Obi' });
+
+      const res = await updateSupplier(owner.accessToken, acme.id, {
+        contactName: ' Bola \n\t Ade\u0085',
+      }).expect(200);
+
+      expect(res.body).toEqual({
+        ...acme,
+        contactName: 'Bola Ade',
+        updatedAt: expect.stringMatching(ISO_DATE_TIME),
+      });
+      expect(res.body).toEqual(await storedSupplier(acme.id));
     });
 
     it('clears every optional text field sent as "", and reads it back', async () => {
@@ -1080,6 +1114,11 @@ describe('Suppliers (e2e)', () => {
       expect(bodySchema(doc, create).properties?.phone?.description).toContain(
         'at least one digit',
       );
+      for (const operation of [create, doc.paths['/api/suppliers/{id}']?.patch]) {
+        expect(bodySchema(doc, operation).properties?.contactName?.description).toContain(
+          'any run of whitespace made one space',
+        );
+      }
       for (const operation of [create, doc.paths['/api/suppliers/{id}']?.patch]) {
         expect(operation?.description).toContain('every run of whitespace');
         expect(operation?.description).toContain('NFC');

@@ -56,17 +56,25 @@ describe('createUnitBody', () => {
     expect(createUnitBody.parse(valid)).toEqual({ name: 'Bottle', abbreviation: 'btl' });
   });
 
-  it('tidies the name, composing accents and making each run of spaces one, but only trims the abbreviation', () => {
-    expect(createUnitBody.parse({ name: ' Piece \t  Box ', abbreviation: ' p  b ' })).toEqual({
+  it('tidies the name and the abbreviation, composing accents and making each run of spaces one', () => {
+    expect(
+      createUnitBody.parse({ name: ' Piece \t  Box ', abbreviation: ' p \n b\u0085' }),
+    ).toEqual({
       name: 'Piece Box',
-      abbreviation: 'p  b',
+      abbreviation: 'p b',
     });
+    expect(createUnitBody.parse({ name: 'Crate', abbreviation: 'café' }).abbreviation).toBe('café');
     expect(createUnitBody.parse({ name: 'Café', abbreviation: 'c' }).name).toBe('Café');
   });
 
   it('accepts a name of 50 characters and an abbreviation of 10', () => {
     const body = { name: 'n'.repeat(50), abbreviation: 'a'.repeat(10) };
     expect(createUnitBody.parse(body)).toEqual(body);
+  });
+
+  it('counts the abbreviation after tidying', () => {
+    const abbreviation = ` ${'a'.repeat(5)}    ${'a'.repeat(4)} `;
+    expect(createUnitBody.parse({ name: 'Crate', abbreviation }).abbreviation).toHaveLength(10);
   });
 
   it('counts the name after tidying', () => {
@@ -80,7 +88,10 @@ describe('createUnitBody', () => {
     [{ name: 'Bot\u0000tle' }, 'name', 'Must not contain a null character'],
     [{ name: 7 }, 'name', 'Must be text'],
     [{ abbreviation: '' }, 'abbreviation', 'Must not be blank'],
+    [{ abbreviation: '\u0085' }, 'abbreviation', 'Must not be blank'],
     [{ abbreviation: 'a'.repeat(11) }, 'abbreviation', 'Must be at most 10 characters'],
+    [{ abbreviation: 'k\u0000g' }, 'abbreviation', 'Must not contain a null character'],
+    [{ abbreviation: 7 }, 'abbreviation', 'Must be text'],
   ])('rejects %j', (change, path, message) => {
     expect(issues(createUnitBody, { ...valid, ...change })).toEqual([{ path, message }]);
   });
@@ -109,8 +120,11 @@ describe('updateUnitBody', () => {
     },
   );
 
-  it('tidies the name the same way as create', () => {
-    expect(updateUnitBody.parse({ name: ' Glass \n  Bottle ' })).toEqual({ name: 'Glass Bottle' });
+  it('tidies the name and the abbreviation the same way as create', () => {
+    expect(updateUnitBody.parse({ name: ' Glass \n  Bottle ', abbreviation: ' g \t b ' })).toEqual({
+      name: 'Glass Bottle',
+      abbreviation: 'g b',
+    });
   });
 
   it('rejects an empty body', () => {
@@ -124,6 +138,7 @@ describe('updateUnitBody', () => {
     [{ name: 'n'.repeat(51) }, 'name', 'Must be at most 50 characters'],
     [{ abbreviation: ' ' }, 'abbreviation', 'Must not be blank'],
     [{ abbreviation: 'a'.repeat(11) }, 'abbreviation', 'Must be at most 10 characters'],
+    [{ abbreviation: 'k\u0000g' }, 'abbreviation', 'Must not contain a null character'],
   ])('rejects %j', (body, path, message) => {
     expect(issues(updateUnitBody, body)).toEqual([{ path, message }]);
   });

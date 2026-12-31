@@ -96,24 +96,39 @@ export function optionalText(maxLength = 255) {
     .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
 }
 
-function tidiedText(maxLength: number) {
+function tidy(value: string): string {
+  return value.replace(/[\s\u0085]+/g, ' ').trim();
+}
+
+// For text that is not unique but must still compare the same as it looks, such as a product name.
+export function tidyText(maxLength = 255) {
   return z
     .string({ error: requiredOr('Must be text') })
     .normalize('NFC')
-    .overwrite((value) => value.replace(/[\s\u0085]+/g, ' ').trim())
+    .overwrite(tidy)
     .min(1, 'Must not be blank')
+    .max(maxLength, `Must be at most ${maxLength} characters`)
+    .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
+}
+
+// Tidied like tidyText, but "" means no value, so the column stays not null.
+export function optionalTidyText(maxLength = 255) {
+  return z
+    .string({ error: requiredOr('Must be text') })
+    .normalize('NFC')
+    .overwrite(tidy)
     .max(maxLength, `Must be at most ${maxLength} characters`)
     .refine((value) => !value.includes('\u0000'), 'Must not contain a null character');
 }
 
 // Two names that look the same must compare the same, so composed characters and spacing are tidied first.
 export function uniqueName(maxLength = 255) {
-  return tidiedText(maxLength);
+  return tidyText(maxLength);
 }
 
 // Tidied like a stored name, so a search typed with a double space or a decomposed accent still matches.
 export function searchText(maxLength = 100) {
-  return tidiedText(maxLength);
+  return tidyText(maxLength);
 }
 
 // Query values are strings and z.coerce.number() turns "" into 0, so blanks fail first.

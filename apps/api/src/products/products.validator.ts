@@ -7,8 +7,8 @@ import {
   paginationQuery,
   queryBoolean,
   requiredOr,
-  requiredText,
   searchText,
+  tidyText,
   uniqueName,
   uuid,
 } from '../common/validation/index.js';
@@ -26,7 +26,8 @@ const ID_MESSAGE = 'Must be a UUID';
 
 const SKU_NOTE =
   'Accents stored composed (NFC), any run of whitespace made one space, then trimmed. Unique in your business ignoring case. A deactivated product keeps its SKU.';
-const NAME_NOTE = 'Trimmed. Need not be unique.';
+const NAME_NOTE =
+  'Accents stored composed (NFC), any run of whitespace made one space, then trimmed. Need not be unique.';
 const DESCRIPTION_NOTE = 'Free text. Trimmed; "" means none.';
 const CATEGORY_NOTE = 'An active category of your business, or "" for none.';
 const UNIT_NOTE = 'An active unit of your business, which the product is counted in.';
@@ -74,12 +75,16 @@ export const listProductsQuery = paginationQuery.extend({
   search: searchText(MAX_SEARCH_LENGTH).optional().meta({
     description: 'Part of the name or the SKU, in any case.',
   }),
+  lowStock: queryBoolean().optional().meta({
+    description:
+      'true for products whose onHand is at or below their reorder level, false for those above it.',
+  }),
 });
 
 export const createProductBody = z
   .strictObject({
     sku: uniqueName(MAX_SKU_LENGTH).meta({ description: SKU_NOTE }),
-    name: requiredText(MAX_NAME_LENGTH).meta({ description: NAME_NOTE }),
+    name: tidyText(MAX_NAME_LENGTH).meta({ description: NAME_NOTE }),
     description: optionalText(MAX_DESCRIPTION_LENGTH)
       .default('')
       .meta({ description: DESCRIPTION_NOTE }),
@@ -121,7 +126,7 @@ export const createProductBody = z
 export const updateProductBody = z
   .strictObject({
     sku: uniqueName(MAX_SKU_LENGTH).optional().meta({ description: SKU_NOTE }),
-    name: requiredText(MAX_NAME_LENGTH).optional().meta({ description: NAME_NOTE }),
+    name: tidyText(MAX_NAME_LENGTH).optional().meta({ description: NAME_NOTE }),
     description: optionalText(MAX_DESCRIPTION_LENGTH)
       .optional()
       .meta({ description: DESCRIPTION_NOTE }),

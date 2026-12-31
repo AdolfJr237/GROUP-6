@@ -8,7 +8,7 @@ import {
   type ErrorDetail,
 } from '../src/common/errors/index.js';
 import type { Paginated } from '../src/common/pagination/index.js';
-import { categories, products, suppliers, units } from '../src/database/schema/index.js';
+import { batches, categories, products, suppliers, units } from '../src/database/schema/index.js';
 import type { LeadTimeSource, Product } from '../src/products/index.js';
 import type { Supplier } from '../src/suppliers/index.js';
 import { bearer, FAST_PASSWORD_HASHER, login, registerOwner } from './support/auth.js';
@@ -23,6 +23,7 @@ const EMPTY_UPDATE_MESSAGE = 'Must include at least one field';
 const MAX_PRICE = Number.MAX_SAFE_INTEGER;
 const MAX_INT4 = 2_147_483_647;
 const DEFAULT_LEAD_TIME_DAYS = 7;
+const RECEIVED_DATE = '2026-12-01';
 
 const REFERENCE_MESSAGES = {
   categoryId: 'Must be an active category of your business',
@@ -58,6 +59,7 @@ const PRODUCT_FIELDS = [
   'tracksExpiry',
   'shelfLifeDays',
   'reorderLevel',
+  'onHand',
   'isActive',
   'createdAt',
   'updatedAt',
@@ -199,6 +201,28 @@ describe('Products (e2e)', () => {
     return row;
   }
 
+  // Inserted directly, so these tests do not depend on the receiving route.
+  async function addBatch(product: Product, quantityRemaining: number): Promise<void> {
+    const { businessId } = await stored(product.id);
+    await ctx.db.insert(batches).values({
+      businessId,
+      productId: product.id,
+      batchCode: `B-${randomUUID()}`,
+      quantityReceived: quantityRemaining + 1,
+      quantityRemaining,
+      unitCost: 100,
+      receivedDate: RECEIVED_DATE,
+    });
+  }
+
+  async function storedOnHand(id: string): Promise<number> {
+    const rows = await ctx.db
+      .select({ quantityRemaining: batches.quantityRemaining })
+      .from(batches)
+      .where(eq(batches.productId, id));
+    return rows.reduce((total, { quantityRemaining }) => total + quantityRemaining, 0);
+  }
+
   // The product as the API should answer it, rebuilt from the stored rows.
   async function storedProduct(id: string): Promise<Product> {
     const row = await stored(id);
@@ -236,6 +260,7 @@ describe('Products (e2e)', () => {
       tracksExpiry: row.tracksExpiry,
       shelfLifeDays: row.shelfLifeDays,
       reorderLevel: row.reorderLevel,
+      onHand: await storedOnHand(row.id),
       isActive: row.isActive,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -508,6 +533,113 @@ describe('Products (e2e)', () => {
     });
   });
 
+  describe('onHand and lowStock', () => {
+    const withReorderLevel = (unitId: string, sku: string, name: string, reorderLevel: number) => ({
+      ...required(unitId, sku, name),
+      reorderLevel,
+    });
+
+    it('answers onHand as the quantity left over all the batches of the product, and 0 with none, on every route', async () => {
+      const { token, piece } = await setUpBusiness();
+      const rice = await addProduct(token, required(piece.id, 'RCE', 'Rice'));
+      const oil = await addProduct(token, required(piece.id, 'OIL', 'Oil'));
+      await addBatch(rice, 5);
+      await addBatch(rice, 0);
+      await addBatch(rice, 7);
+
+      const all = await list(token).expect(200);
+
+      expect(productsOf(all).map(({ name, onHand }) => [name, onHand])).toEqual([
+        ['Oil', 0],
+        ['Rice', 12],
+      ]);
+      for (const product of productsOf(all)) {
+        expect(product).toEqual(await storedProduct(product.id));
+      }
+      expect((await getProduct(token, rice.id).expect(200)).body).toMatchObject({ onHand: 12 });
+      expect((await getProduct(token, oil.id).expect(200)).body).toMatchObject({ onHand: 0 });
+      const changed = await updateProduct(token, rice.id, { reorderLevel: 3 }).expect(200);
+      expect(changed.body).toMatchObject({ reorderLevel: 3, onHand: 12 });
+      for (const route of ['deactivate', 'activate'] as const) {
+        const res = await setState(token, rice.id, route).expect(200);
+        expect({ route, onHand: (res.body as Product).onHand }).toEqual({ route, onHand: 12 });
+      }
+    });
+
+    it('sums onHand past the integer range of one batch', async () => {
+      const { token, piece } = await setUpBusiness();
+      const rice = await addProduct(token, required(piece.id, 'RCE', 'Rice'));
+      await addBatch(rice, MAX_INT4 - 1);
+      await addBatch(rice, MAX_INT4 - 1);
+
+      const res = await getProduct(token, rice.id).expect(200);
+
+      expect((res.body as Product).onHand).toBe(2 * (MAX_INT4 - 1));
+      expect(res.body).toEqual(await storedProduct(rice.id));
+    });
+
+    it('filters lowStock true as onHand at or below the reorder level, and false as above it', async () => {
+      const { token, piece } = await setUpBusiness();
+      const below = await addProduct(token, withReorderLevel(piece.id, 'BLW', 'Below', 5));
+      const level = await addProduct(token, withReorderLevel(piece.id, 'LVL', 'At level', 5));
+      const above = await addProduct(token, withReorderLevel(piece.id, 'ABV', 'Above', 5));
+      await addProduct(token, withReorderLevel(piece.id, 'NON', 'No stock, level 0', 0));
+      const spent = await addProduct(token, withReorderLevel(piece.id, 'SPT', 'Spent', 2));
+      await addBatch(below, 3);
+      await addBatch(level, 5);
+      await addBatch(above, 2);
+      await addBatch(above, 4);
+      await addBatch(spent, 0);
+
+      const low = await list(token, { lowStock: 'true' }).expect(200);
+      expect(namesOf(low)).toEqual(['At level', 'Below', 'No stock, level 0', 'Spent']);
+      expect(metaOf(low).total).toBe(4);
+      for (const product of productsOf(low)) {
+        expect(product).toEqual(await storedProduct(product.id));
+        expect(product.onHand).toBeLessThanOrEqual(product.reorderLevel);
+      }
+
+      const high = await list(token, { lowStock: 'false' }).expect(200);
+      expect(productsOf(high)).toEqual([await storedProduct(above.id)]);
+      expect(metaOf(high).total).toBe(1);
+      expect(productsOf(high)[0]).toMatchObject({ onHand: 6, reorderLevel: 5 });
+    });
+
+    it('combines lowStock with the other filters, and pages through it', async () => {
+      const { token, piece } = await setUpBusiness();
+      const names = ['Rice A', 'Rice B', 'Rice C'];
+      for (const name of names) {
+        await addProduct(token, withReorderLevel(piece.id, name.replace(' ', '-'), name, 1));
+      }
+      const off = await addProduct(token, withReorderLevel(piece.id, 'RCE-OFF', 'Rice Off', 1));
+      await setState(token, off.id, 'deactivate').expect(200);
+      const stocked = await addProduct(token, withReorderLevel(piece.id, 'RCE-S', 'Rice S', 1));
+      await addBatch(stocked, 2);
+      await addProduct(token, withReorderLevel(piece.id, 'OIL', 'Oil', 1));
+      const query = { lowStock: 'true', isActive: 'true', search: 'rice', limit: '2' };
+
+      const first = await list(token, { ...query, page: '1' }).expect(200);
+      expect(namesOf(first)).toEqual(['Rice A', 'Rice B']);
+      expect(metaOf(first)).toEqual({ page: 1, limit: 2, total: 3 });
+      const last = await list(token, { ...query, page: '2' }).expect(200);
+      expect(namesOf(last)).toEqual(['Rice C']);
+      expect(metaOf(last)).toEqual({ page: 2, limit: 2, total: 3 });
+      const past = await list(token, { ...query, page: '3' }).expect(200);
+      expect(namesOf(past)).toEqual([]);
+      expect(metaOf(past)).toEqual({ page: 3, limit: 2, total: 3 });
+    });
+
+    it('answers 200 with an empty page when no product is low', async () => {
+      const { token, piece } = await setUpBusiness();
+      const rice = await addProduct(token, withReorderLevel(piece.id, 'RCE', 'Rice', 1));
+      await addBatch(rice, 2);
+
+      const res = await list(token, { lowStock: 'true' }).expect(200);
+
+      expect(res.body).toEqual(emptyPage);
+    });
+  });
+
   describe('POST /api/products', () => {
     it('creates an active product from the required fields, with the defaults, and reads it back', async () => {
       const { token, businessId, piece } = await setUpBusiness();
@@ -539,6 +671,7 @@ describe('Products (e2e)', () => {
         tracksExpiry: false,
         shelfLifeDays: 0,
         reorderLevel: 0,
+        onHand: 0,
         isActive: true,
         createdAt: expect.stringMatching(ISO_DATE_TIME),
         updatedAt: created.createdAt,
@@ -597,12 +730,28 @@ describe('Products (e2e)', () => {
         tracksExpiry: true,
         shelfLifeDays: 180,
         reorderLevel: 20,
+        onHand: 0,
         isActive: true,
         createdAt: expect.stringMatching(ISO_DATE_TIME),
         updatedAt: created.createdAt,
       });
       await expectReadBack(token, created);
       expect(productsOf(await list(token).expect(200))).toEqual([created]);
+    });
+
+    it.each([
+      [' Instant \t Noodles\u0085 Chicken ', 'Instant Noodles Chicken'],
+      ['Instant  Noodles', 'Instant Noodles'],
+      ['Cafe\u0301 Latte', 'Caf\u00e9 Latte'],
+    ])('stores the name %j as %j, and finds it by that exact phrase', async (name, tidied) => {
+      const { token, piece } = await setUpBusiness();
+
+      const created = await addProduct(token, required(piece.id, 'NAME', name));
+
+      expect(created.name).toBe(tidied);
+      await expectReadBack(token, created);
+      const found = await list(token, { search: tidied }).expect(200);
+      expect(productsOf(found)).toEqual([created]);
     });
 
     it('answers the lead time in force and where it came from', async () => {
@@ -1090,6 +1239,67 @@ describe('Products (e2e)', () => {
       },
     );
 
+    it('answers 409 E_PRODUCT_HAS_STOCK for a new unit once the product has a batch, even an empty one, and changes nothing', async () => {
+      const { token, businessId, piece } = await setUpBusiness();
+      const litre = await unitOf(businessId, 'Litre');
+      const rice = await addProduct(token, required(piece.id, 'RCE', 'Rice'));
+      await addBatch(rice, 0);
+      const before = await stored(rice.id);
+
+      const res = await updateProduct(token, rice.id, { unitId: litre.id, name: 'Palm Oil' });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual(errorBody('E_PRODUCT_HAS_STOCK'));
+      expect(res.body.message).toBe('This product already has stock, so its unit cannot change.');
+      expect(await stored(rice.id)).toEqual(before);
+      expect((await getProduct(token, rice.id).expect(200)).body).toEqual(rice);
+    });
+
+    it('changes the unit of a product with no batch, while another product has stock', async () => {
+      const { token, businessId, piece } = await setUpBusiness();
+      const litre = await unitOf(businessId, 'Litre');
+      const rice = await addProduct(token, required(piece.id, 'RCE', 'Rice'));
+      const oil = await addProduct(token, required(piece.id, 'OIL', 'Oil'));
+      await addBatch(oil, 4);
+
+      const res = await updateProduct(token, rice.id, { unitId: litre.id }).expect(200);
+
+      expect(res.body).toEqual({
+        ...rice,
+        unitId: litre.id,
+        unitName: 'Litre',
+        unitAbbreviation: 'L',
+        onHand: 0,
+        updatedAt: expect.stringMatching(ISO_DATE_TIME),
+      });
+      await expectReadBack(token, res.body as Product);
+    });
+
+    it.each([
+      ['as stored', (id: string) => id],
+      ['in capitals', (id: string) => id.toUpperCase()],
+    ])(
+      'lets a product with stock send its current unit %s, with other changes',
+      async (_label, spell) => {
+        const { token, piece } = await setUpBusiness();
+        const rice = await addProduct(token, required(piece.id, 'RCE', 'Rice'));
+        await addBatch(rice, 6);
+
+        const res = await updateProduct(token, rice.id, {
+          unitId: spell(piece.id),
+          reorderLevel: 9,
+        }).expect(200);
+
+        expect(res.body).toEqual({
+          ...rice,
+          reorderLevel: 9,
+          onHand: 6,
+          updatedAt: expect.stringMatching(ISO_DATE_TIME),
+        });
+        await expectReadBack(token, res.body as Product);
+      },
+    );
+
     it('lets a product keep its own SKU or change only its case', async () => {
       const { token, piece } = await setUpBusiness();
       const rice = await addProduct(token, required(piece.id, 'rce-50'));
@@ -1272,6 +1482,9 @@ describe('Products (e2e)', () => {
       const rices = await list(mine.token, { search: 'rce-50' }).expect(200);
       expect(productsOf(rices).map(({ id }) => id)).toEqual([myRice.id]);
       expect(metaOf(rices).total).toBe(1);
+      const low = await list(mine.token, { lowStock: 'true' }).expect(200);
+      expect(productsOf(low).map(({ id }) => id)).toEqual([myRice.id]);
+      expect(metaOf(low).total).toBe(1);
       expect([await stored(theirNoodles.id), await stored(theirRice.id)]).toEqual(before);
     });
   });
@@ -1385,7 +1598,9 @@ describe('Products (e2e)', () => {
       ['limit=0', 'limit', 'Must be at least 1'],
       ['page=0', 'page', 'Must be at least 1'],
       ['page=', 'page', 'Must not be blank'],
-      ['lowStock=true', 'lowStock', 'Unknown field'],
+      ['lowStock=yes', 'lowStock', 'Must be true or false'],
+      ['lowStock=', 'lowStock', 'Must not be blank'],
+      ['lowStock=true&lowStock=false', 'lowStock', 'Must be a single value'],
       [`businessId=${UNKNOWN_ID}`, 'businessId', 'Unknown field'],
     ])('answers 422 for the list query %s', async (query, field, message) => {
       const { token } = await setUpBusiness();
@@ -1428,7 +1643,9 @@ describe('Products (e2e)', () => {
       [{ sku: 'RCE\u0000' }, 'sku', 'Must not contain a null character'],
       [{ sku: null }, 'sku', 'Must be text'],
       [{ name: '  ' }, 'name', 'Must not be blank'],
+      [{ name: '\u0085\t' }, 'name', 'Must not be blank'],
       [{ name: 'n'.repeat(121) }, 'name', 'Must be at most 120 characters'],
+      [{ name: 'Rice\u0000' }, 'name', 'Must not contain a null character'],
       [{ name: 7 }, 'name', 'Must be text'],
       [{ description: 'd'.repeat(1001) }, 'description', 'Must be at most 1000 characters'],
       [{ description: null }, 'description', 'Must be text'],
@@ -1516,7 +1733,10 @@ describe('Products (e2e)', () => {
   describe('Swagger', () => {
     interface Content {
       example?: { details?: ErrorDetail[]; code?: string };
-      examples?: Record<string, { summary: string; value: { details?: ErrorDetail[] } }>;
+      examples?: Record<
+        string,
+        { summary: string; value: { details?: ErrorDetail[]; code?: string } }
+      >;
     }
     interface Operation {
       tags?: string[];
@@ -1586,8 +1806,12 @@ describe('Products (e2e)', () => {
         );
       }
       if (statuses.includes('409')) {
-        expect(operation.responses['409']?.content['application/json']?.example?.code).toBe(
-          'E_SKU_TAKEN',
+        const conflict = operation.responses['409']?.content['application/json'];
+        const codes = conflict?.example
+          ? [conflict.example.code]
+          : Object.values(conflict?.examples ?? {}).map(({ value }) => value.code);
+        expect(codes).toEqual(
+          method === 'patch' ? ['E_SKU_TAKEN', 'E_PRODUCT_HAS_STOCK'] : ['E_SKU_TAKEN'],
         );
       }
       const invalidFields = exampleDetails(
@@ -1618,13 +1842,16 @@ describe('Products (e2e)', () => {
         'query:categoryId',
         'query:isActive',
         'query:limit',
+        'query:lowStock',
         'query:page',
         'query:search',
         'query:supplierId',
       ]);
-      expect(query.find(({ name }) => name === 'isActive')?.schema).toMatchObject({
-        type: 'boolean',
-      });
+      for (const name of ['isActive', 'lowStock']) {
+        expect(query.find((parameter) => parameter.name === name)?.schema).toMatchObject({
+          type: 'boolean',
+        });
+      }
       for (const name of ['categoryId', 'supplierId']) {
         expect(query.find((parameter) => parameter.name === name)?.schema).toMatchObject({
           type: 'string',
@@ -1643,11 +1870,22 @@ describe('Products (e2e)', () => {
       ).toContainEqual(['E_VALIDATION', EMPTY_UPDATE_MESSAGE]);
     });
 
+    it('describes onHand, the unit lock and the default lead time from its constant', async () => {
+      const paths = (await docs()).paths;
+
+      const get = paths['/api/products/{id}']?.get?.description ?? '';
+      expect(get).toContain('onHand');
+      expect(get).toContain(`else ${DEFAULT_LEAD_TIME_DAYS},`);
+      expect(paths['/api/products']?.get?.description).toContain('lowStock');
+      expect(paths['/api/products/{id}']?.patch?.description).toContain('409 E_PRODUCT_HAS_STOCK');
+    });
+
     it('documents the Product response and strict bodies with the field limits', async () => {
       const doc = await docs();
 
       const product = doc.components.schemas.Product;
       expect(Object.keys(product?.properties ?? {}).sort()).toEqual([...PRODUCT_FIELDS].sort());
+      expect(product?.properties?.onHand).toMatchObject({ type: 'integer', minimum: 0 });
       expect(product?.properties?.leadTimeSource).toMatchObject({
         enum: ['product', 'supplier', 'default'],
       });

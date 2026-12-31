@@ -26,6 +26,7 @@ import {
   type ErrorExample,
 } from '../common/swagger/index.js';
 import { uuid } from '../common/validation/index.js';
+import { DEFAULT_LEAD_TIME_DAYS } from '../database/schema/index.js';
 import {
   type CreateProductBody,
   createProductBody,
@@ -57,6 +58,7 @@ const PRODUCT_EXAMPLE: Product = {
   tracksExpiry: true,
   shelfLifeDays: 180,
   reorderLevel: 20,
+  onHand: 15,
   isActive: true,
   createdAt: '2026-12-30T09:30:00.000Z',
   updatedAt: '2026-12-30T09:30:00.000Z',
@@ -92,6 +94,10 @@ const LIST_FILTER_INVALID: ErrorExample = {
   code: 'E_VALIDATION',
   details: [{ field: 'categoryId', message: 'Must be a UUID' }],
 };
+const LOW_STOCK_INVALID: ErrorExample = {
+  code: 'E_VALIDATION',
+  details: [{ field: 'lowStock', message: 'Must be true or false' }],
+};
 
 const SCOPE_NOTE =
   "A product of another business answers 404, the same as an id that doesn't exist.";
@@ -99,10 +105,13 @@ const PRICE_RULE =
   "Prices are whole numbers in the currency's ISO 4217 minor units: divide by 10 to the power of the business's currencyDigits for the amount.";
 const REFERENCE_RULE =
   'categoryId, unitId and preferredSupplierId must each name an active record of your business: an unknown id, another business\'s id or a deactivated record answers 422 on that field. "" means no category or no preferred supplier.';
-const LEAD_TIME_RULE =
-  "leadTimeDays in the answer is the lead time in force: the product's own, else its preferred supplier's, else 7, and leadTimeSource says which.";
+const LEAD_TIME_RULE = `leadTimeDays in the answer is the lead time in force: the product's own, else its preferred supplier's, else ${DEFAULT_LEAD_TIME_DAYS}, and leadTimeSource says which.`;
+const ON_HAND_RULE =
+  "onHand is the quantity left across all the product's batches, in its unit, or 0 when it has none.";
+const UNIT_LOCK_RULE =
+  "A product's unit cannot change once it has any batch, even one with nothing left: a different unitId answers 409 E_PRODUCT_HAS_STOCK and changes nothing. Sending its current unit again is fine.";
 const SKU_RULE =
-  'SKUs are tidied like names (accents composed, any run of whitespace made one space, trimmed) and are unique in your business ignoring case. A deactivated product keeps its SKU, so a SKU already taken answers 409 E_SKU_TAKEN. Product names may repeat.';
+  'SKUs and names are tidied (accents composed, any run of whitespace made one space, trimmed). SKUs are unique in your business ignoring case. A deactivated product keeps its SKU, so a SKU already taken answers 409 E_SKU_TAKEN. Product names may repeat.';
 
 @ApiTags('products')
 @ApiBearerAuth()
@@ -114,14 +123,14 @@ export class ProductsController {
   @ApiOperation({
     summary: "List the business's products",
     description:
-      'Answers a page of the products in your business, deactivated ones included, ordered by name ignoring case and then id, each with its category, unit and preferred supplier names. Filter by isActive, categoryId, supplierId (the preferred supplier), or search, which matches part of the name or the SKU in any case. Every role may call it.',
+      'Answers a page of the products in your business, deactivated ones included, ordered by name ignoring case and then id, each with its category, unit and preferred supplier names and its onHand. Filter by isActive, categoryId, supplierId (the preferred supplier), lowStock (true for onHand at or below the reorder level, false for above it), or search, which matches part of the name or the SKU in any case. Every role may call it.',
   })
   @ApiPaginatedResponse({
     description: 'A page of products, with the total that match the filters.',
     item: productResponse,
     example: PRODUCT_EXAMPLE,
   })
-  @ApiErrorResponses('E_UNAUTHENTICATED', 'E_VALIDATION', LIST_FILTER_INVALID)
+  @ApiErrorResponses('E_UNAUTHENTICATED', 'E_VALIDATION', LIST_FILTER_INVALID, LOW_STOCK_INVALID)
   list(
     @CurrentUser() principal: Principal,
     @Query({ schema: listProductsQuery }) payload: ListProductsQuery,
@@ -167,7 +176,7 @@ export class ProductsController {
   @Get(':id')
   @ApiOperation({
     summary: 'Get a product',
-    description: `Answers one product of your business, active or not, with its category, unit and preferred supplier names. ${LEAD_TIME_RULE} ${SCOPE_NOTE} Every role may call it.`,
+    description: `Answers one product of your business, active or not, with its category, unit and preferred supplier names. ${ON_HAND_RULE} ${LEAD_TIME_RULE} ${SCOPE_NOTE} Every role may call it.`,
   })
   @ApiOkResponse({
     description: 'The product.',
@@ -190,6 +199,7 @@ export class ProductsController {
       'Changes only the fields sent; send at least one. Sending "" for description clears it, "" for categoryId or preferredSupplierId removes the category or the preferred supplier, and null for leadTimeDays makes the product follow its preferred supplier again.',
       'Only the categoryId, unitId and preferredSupplierId sent are checked.',
       REFERENCE_RULE,
+      UNIT_LOCK_RULE,
       PRICE_RULE,
       SKU_RULE,
       "Changing only the case of the product's own SKU is fine. Works on a deactivated product too.",
@@ -211,6 +221,7 @@ export class ProductsController {
     'E_UNAUTHENTICATED',
     'E_NOT_FOUND',
     'E_SKU_TAKEN',
+    'E_PRODUCT_HAS_STOCK',
     SKU_BLANK,
     CATEGORY_INACTIVE,
     UNIT_INACTIVE,
